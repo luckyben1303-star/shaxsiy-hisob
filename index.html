@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="Shaxsiy Hisob" />
   <link id="pwa-manifest-link" rel="manifest" href="" />
   <link id="apple-touch-icon-link" rel="apple-touch-icon" href="" />
-  <title>Shaxsiy Hisob — Shaxsiy Kirim va Xarajatlar</title>
+  <title>Shaxsiy Hisob — Shaxsiy Kirim va Chiqimlar</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -138,7 +138,7 @@
                 Shaxsiy • Lokal
               </span>
             </div>
-            <p id="header-subtitle" class="text-xs text-emerald-100/90 truncate">Kirim va xarajatlar nazorati</p>
+            <p id="header-subtitle" class="text-xs text-emerald-100/90 truncate">Kirim va chiqimlar nazorati</p>
           </div>
         </div>
 
@@ -238,7 +238,7 @@
       { id: 'cat_clothes', name: 'Kiyim-kechak', icon: '👕', color: '#db2777' },
       { id: 'cat_delivery', name: 'Kuryer va yetkazish', icon: '🛵', color: '#0d9488' },
       { id: 'cat_credit', name: 'Kredit', icon: '🏦', color: '#4f46e5' },
-      { id: 'cat_unexpected', name: 'Kutilmagan harajatlar', icon: '⚡', color: '#e11d48' },
+      { id: 'cat_unexpected', name: 'Kutilmagan chiqimlar', icon: '⚡', color: '#e11d48' },
       { id: 'cat_other_exp', name: 'Boshqa', icon: '📌', color: '#64748b' }
     ];
 
@@ -251,7 +251,7 @@
     const PAYMENT_METHODS = [
       { id: 'Naqd', label: 'Naqd', icon: '💵' },
       { id: 'Karta', label: 'Karta (Humo/Uzcard/Visa)', icon: '💳' },
-      { id: 'O\'tkazma', label: 'O\'tkazma', icon: '🏦' }
+      { id: "O'tkazma", label: "O'tkazma", icon: '🏦' }
     ];
 
     const NOTE_TAGS = ['Shaxsiy', 'Moliya', 'Ish', 'Kitob/G\'oya'];
@@ -472,13 +472,10 @@
       const defaults = createInitialState();
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(defaults));
-          return defaults;
-        }
+        if (!raw) return defaults;
         const parsed = JSON.parse(raw);
 
-        // Merge missing required default expense categories ("Kredit", "Kutilmagan harajatlar")
+        // Merge missing required default expense categories ("Kredit", "Kutilmagan chiqimlar")
         // for existing users while preserving their custom categories and order.
         const existingExpense = Array.isArray(parsed.categories?.expense) && parsed.categories.expense.length
           ? [...parsed.categories.expense]
@@ -486,10 +483,16 @@
 
         const requiredExpenseCats = [
           { id: 'cat_credit', name: 'Kredit', icon: '🏦', color: '#4f46e5' },
-          { id: 'cat_unexpected', name: 'Kutilmagan harajatlar', icon: '⚡', color: '#e11d48' }
+          { id: 'cat_unexpected', name: 'Kutilmagan chiqimlar', icon: '⚡', color: '#e11d48' }
         ];
 
         let categoriesMigrated = false;
+        existingExpense.forEach((c) => {
+          if (c && c.name === 'Kutilmagan harajatlar') {
+            c.name = 'Kutilmagan chiqimlar';
+            categoriesMigrated = true;
+          }
+        });
         requiredExpenseCats.forEach((reqCat) => {
           const alreadyExists = existingExpense.some(
             (c) => (c.name || '').trim().toLowerCase() === reqCat.name.toLowerCase()
@@ -652,33 +655,101 @@
 
       let totalIncome = 0;
       let totalExpense = 0;
+      let uzsIncome = 0;
+      let uzsExpense = 0;
+      let usdIncome = 0;
+      let usdExpense = 0;
       const expenseByCat = {};
+      const incomeByCat = {};
+
+      // Initialize all expense and income categories with 0 so every category is shown
+      (state.categories.expense || []).forEach((c) => {
+        expenseByCat[c.name] = 0;
+      });
+      (state.categories.income || []).forEach((c) => {
+        incomeByCat[c.name] = 0;
+      });
 
       monthTx.forEach((tx) => {
         const displayAmt = toDisplayCurrency(tx);
+        const rawAmt = Number(tx.amount) || 0;
+        const curr = tx.currency === 'USD' ? 'USD' : 'UZS';
         if (tx.type === 'income') {
           totalIncome += displayAmt;
+          if (curr === 'USD') usdIncome += rawAmt;
+          else uzsIncome += rawAmt;
+          const incCat = tx.categoryName || 'Bonus/Boshqa';
+          incomeByCat[incCat] = (incomeByCat[incCat] || 0) + displayAmt;
         } else {
           totalExpense += displayAmt;
+          if (curr === 'USD') usdExpense += rawAmt;
+          else uzsExpense += rawAmt;
           const cat = tx.categoryName || 'Boshqa';
           expenseByCat[cat] = (expenseByCat[cat] || 0) + displayAmt;
         }
       });
 
-      const balance = totalIncome - totalExpense;
+      // Overall wallet balances across all transactions
+      let totalUzsBalance = 0;
+      let totalUsdBalance = 0;
+      state.transactions.forEach((tx) => {
+        const rawAmt = Number(tx.amount) || 0;
+        const signed = tx.type === 'income' ? rawAmt : -rawAmt;
+        if (tx.currency === 'USD') totalUsdBalance += signed;
+        else totalUzsBalance += signed;
+      });
+
+      // UZS balance card colors: < 100 000 -> red, < 500 000 -> yellow/amber, otherwise emerald
+      let uzsCardClass = 'from-emerald-700 to-teal-800 text-white';
+      let uzsSubClass = 'text-emerald-100';
+      let uzsBadgeText = 'Barqaror';
+      if (totalUzsBalance < 100000) {
+        uzsCardClass = 'from-rose-600 to-red-700 text-white';
+        uzsSubClass = 'text-rose-100';
+        uzsBadgeText = '⚠️ 100 mingdan kam';
+      } else if (totalUzsBalance < 500000) {
+        uzsCardClass = 'from-amber-400 to-yellow-500 text-slate-950';
+        uzsSubClass = 'text-slate-900/80';
+        uzsBadgeText = '⚠️ 500 mingdan kam';
+      }
+
+      // USD balance card colors: < 5 -> red, < 20 -> yellow/amber, otherwise emerald/teal
+      let usdCardClass = 'from-emerald-700 to-teal-800 text-white';
+      let usdSubClass = 'text-emerald-100';
+      let usdBadgeText = 'Barqaror';
+      if (totalUsdBalance < 5) {
+        usdCardClass = 'from-rose-600 to-red-700 text-white';
+        usdSubClass = 'text-rose-100';
+        usdBadgeText = '⚠️ $5 dan kam';
+      } else if (totalUsdBalance < 20) {
+        usdCardClass = 'from-amber-400 to-yellow-500 text-slate-950';
+        usdSubClass = 'text-slate-900/80';
+        usdBadgeText = '⚠️ $20 dan kam';
+      }
+
       const catBreakdown = Object.entries(expenseByCat)
         .map(([name, amount]) => {
           const pct = totalExpense > 0 ? Math.round((amount / totalExpense) * 100) : 0;
           const meta = getCategoryMeta('expense', name);
           return { name, amount, pct, icon: meta.icon, color: meta.color };
         })
-        .sort((a, b) => b.amount - a.amount);
+        .sort((a, b) => b.amount - a.amount)
+        .slice(0, 5);
+
+      const incomeCatBreakdown = Object.entries(incomeByCat)
+        .map(([name, amount]) => {
+          const pct = totalIncome > 0 ? Math.round((amount / totalIncome) * 100) : 0;
+          const meta = getCategoryMeta('income', name);
+          return { name, amount, pct, icon: meta.icon, color: meta.color };
+        })
+        .sort((a, b) => b.amount - a.amount)
+        .slice(0, 3);
 
       const recentTx = monthTx.slice(0, 6);
 
       return `
         <!-- Month Selector & Balance Summary -->
-        <section class="card-surface p-4 space-y-3.5">
+        <section class="card-surface p-4 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div>
               <h2 class="text-sm font-extrabold text-slate-900 dark:text-white">Oylik balans</h2>
@@ -696,59 +767,128 @@
             </select>
           </div>
 
-          <div class="p-3.5 rounded-2xl bg-gradient-to-br from-emerald-700 to-teal-800 text-white shadow-sm">
-            <div class="flex items-center justify-between text-[11px] text-emerald-100 font-semibold">
-              <span>${escapeHtml(formatMonthLabel(selectedMonth))} qoldig'i</span>
-              <span>${monthTx.length} ta yozuv</span>
+          <!-- UZS Balance Card -->
+          <div class="p-3.5 rounded-2xl bg-gradient-to-br ${uzsCardClass} shadow-sm transition-colors">
+            <div class="flex items-center justify-between text-[11px] ${uzsSubClass} font-semibold">
+              <span>🇺🇿 So'm balansi (UZS)</span>
+              <span>${uzsBadgeText}</span>
             </div>
-            <p class="text-xl font-extrabold tracking-tight mt-1">${formatMoney(balance)}</p>
+            <p class="text-2xl font-extrabold tracking-tight mt-1">
+              ${formatMoney(totalUzsBalance, 'UZS')}
+            </p>
+            <div class="grid grid-cols-2 gap-2 mt-2.5 pt-2 border-t border-current/15 text-[11px]">
+              <div>
+                <span class="opacity-80 block">Oylik kirim (UZS)</span>
+                <strong>+${formatMoney(uzsIncome, 'UZS')}</strong>
+              </div>
+              <div class="text-right">
+                <span class="opacity-80 block">Oylik chiqim (UZS)</span>
+                <strong>-${formatMoney(uzsExpense, 'UZS')}</strong>
+              </div>
+            </div>
           </div>
 
+          <!-- USD Balance Card (Matching size & threshold alerts) -->
+          <div class="p-3.5 rounded-2xl bg-gradient-to-br ${usdCardClass} shadow-sm transition-colors">
+            <div class="flex items-center justify-between text-[11px] ${usdSubClass} font-semibold">
+              <span>🇺🇸 Dollar balansi (USD)</span>
+              <span>${usdBadgeText}</span>
+            </div>
+            <p class="text-2xl font-extrabold tracking-tight mt-1">
+              ${formatMoney(totalUsdBalance, 'USD')}
+            </p>
+            <div class="grid grid-cols-2 gap-2 mt-2.5 pt-2 border-t border-current/15 text-[11px]">
+              <div>
+                <span class="opacity-80 block">Oylik kirim (USD)</span>
+                <strong>+${formatMoney(usdIncome, 'USD')}</strong>
+              </div>
+              <div class="text-right">
+                <span class="opacity-80 block">Oylik chiqim (USD)</span>
+                <strong>-${formatMoney(usdExpense, 'USD')}</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- Combined Monthly Income vs Expense Summary -->
           <div class="grid grid-cols-2 gap-2.5">
             <div class="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-800/60">
-              <p class="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">⬆️ Jami kirim</p>
-              <p class="text-sm font-extrabold text-emerald-950 dark:text-emerald-100 mt-0.5">${formatMoney(totalIncome)}</p>
+              <div class="flex items-center justify-between text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                <span>Jami kirim</span>
+                <span>⬆️</span>
+              </div>
+              <p class="text-sm font-extrabold text-emerald-950 dark:text-emerald-100 mt-1 truncate">
+                +${formatMoney(totalIncome)}
+              </p>
             </div>
+
             <div class="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200/70 dark:border-rose-800/60">
-              <p class="text-[11px] font-bold text-rose-700 dark:text-rose-300">⬇️ Jami xarajat</p>
-              <p class="text-sm font-extrabold text-rose-950 dark:text-rose-100 mt-0.5">${formatMoney(totalExpense)}</p>
+              <div class="flex items-center justify-between text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                <span>Jami chiqim</span>
+                <span>⬇️</span>
+              </div>
+              <p class="text-sm font-extrabold text-rose-950 dark:text-rose-100 mt-1 truncate">
+                -${formatMoney(totalExpense)}
+              </p>
             </div>
           </div>
         </section>
 
-        <!-- Visual Category Breakdown -->
+        <!-- Visual Category Breakdown (Top 5 Expense Categories with Sum and Percentage) -->
         <section class="card-surface p-4 space-y-3">
           <div class="flex items-center justify-between">
-            <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">Xarajatlar kategoriyalar kesimida</h3>
-            <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">${catBreakdown.length} kategoriya</span>
+            <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">Chiqimlar kategoriyalar kesimida</h3>
+            <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Top ${catBreakdown.length}</span>
           </div>
 
-          ${catBreakdown.length === 0 ? `
-            <div class="text-center py-6 px-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700">
-              <p class="text-xs font-semibold text-slate-500 dark:text-slate-400">Bu davr uchun xarajat yozuvlari yo'q.</p>
-            </div>
-          ` : `
-            <div class="space-y-2.5">
-              ${catBreakdown.map((item) => `
-                <div class="space-y-1">
-                  <div class="flex items-center justify-between text-xs gap-2">
-                    <span class="font-bold text-slate-800 dark:text-slate-200 truncate">
-                      ${escapeHtml(item.icon)} ${escapeHtml(item.name)}
-                    </span>
-                    <span class="font-extrabold text-slate-900 dark:text-white shrink-0">
-                      ${formatMoney(item.amount)} <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">(${item.pct}%)</span>
-                    </span>
-                  </div>
-                  <div class="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      class="h-full rounded-full transition-all duration-300"
-                      style="width: ${Math.max(3, item.pct)}%; background-color: ${escapeHtml(item.color)};"
-                    ></div>
-                  </div>
+          <div class="space-y-2.5">
+            ${catBreakdown.map((item) => `
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-xs gap-2">
+                  <span class="font-bold text-slate-800 dark:text-slate-200 truncate">
+                    ${escapeHtml(item.icon)} ${escapeHtml(item.name)}
+                  </span>
+                  <span class="font-extrabold text-slate-900 dark:text-white shrink-0">
+                    ${formatMoney(item.amount)} <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">(${item.pct}%)</span>
+                  </span>
                 </div>
-              `).join('')}
-            </div>
-          `}
+                <div class="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    class="h-full rounded-full transition-all duration-300"
+                    style="width: ${item.amount > 0 ? Math.max(3, item.pct) : 0}%; background-color: ${escapeHtml(item.color)};"
+                  ></div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+
+        <!-- Visual Income Category Breakdown (Top 3 Income Categories with Sum and Percentage) -->
+        <section class="card-surface p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">Kirimlar kategoriyalar kesimida</h3>
+            <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Top ${incomeCatBreakdown.length}</span>
+          </div>
+
+          <div class="space-y-2.5">
+            ${incomeCatBreakdown.map((item) => `
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-xs gap-2">
+                  <span class="font-bold text-slate-800 dark:text-slate-200 truncate">
+                    ${escapeHtml(item.icon)} ${escapeHtml(item.name)}
+                  </span>
+                  <span class="font-extrabold text-emerald-700 dark:text-emerald-300 shrink-0">
+                    ${formatMoney(item.amount)} <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">(${item.pct}%)</span>
+                  </span>
+                </div>
+                <div class="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    class="h-full rounded-full transition-all duration-300"
+                    style="width: ${item.amount > 0 ? Math.max(3, item.pct) : 0}%; background-color: ${escapeHtml(item.color)};"
+                  ></div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
         </section>
 
         <!-- Recent Transactions -->
@@ -799,13 +939,13 @@
       return `
         <section class="card-surface p-4 space-y-4">
           <div class="flex items-center justify-between">
-            <h2 class="text-sm font-extrabold text-slate-900 dark:text-white">Yangi kirim yoki xarajat</h2>
+            <h2 class="text-sm font-extrabold text-slate-900 dark:text-white">Yangi kirim yoki chiqim</h2>
             <span class="text-[11px] font-bold px-2.5 py-1 rounded-full ${
               isIncome
                 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
                 : 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200'
             }">
-              ${isIncome ? 'Kirim' : 'Xarajat'}
+              ${isIncome ? 'Kirim' : 'Chiqim'}
             </span>
           </div>
 
@@ -822,7 +962,7 @@
                 }"
               >
                 <span>⬇️</span>
-                <span>Xarajat</span>
+                <span>Chiqim</span>
               </button>
               <button
                 type="button"
@@ -908,12 +1048,12 @@
             <div>
               <span class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">To'lov turi</span>
               <div class="grid grid-cols-3 gap-1.5">
-                ${PAYMENT_METHODS.map((pm) => {
+                ${PAYMENT_METHODS.map((pm, idx) => {
                   const selected = draft.paymentMethod === pm.id;
                   return `
                     <button
                       type="button"
-                      onclick="updateDraftField('paymentMethod', '${escapeHtml(pm.id)}')"
+                      onclick="selectDraftPaymentMethod(${idx})"
                       class="py-2.5 px-2 rounded-xl text-[11px] font-extrabold border transition flex flex-col items-center justify-center gap-0.5 text-center ${
                         selected
                           ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
@@ -972,11 +1112,19 @@
                 isIncome ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'
               }"
             >
-              ${isIncome ? '✅ Kirimni saqlash' : '✅ Xarajatni saqlash'}
+              ${isIncome ? '✅ Kirimni saqlash' : '✅ Chiqimni saqlash'}
             </button>
           </form>
         </section>
       `;
+    }
+
+    function selectDraftPaymentMethod(index) {
+      const pm = PAYMENT_METHODS[index];
+      if (!pm) return;
+      state.formDraft.paymentMethod = pm.id;
+      saveState();
+      renderContent();
     }
 
     function setDraftType(type) {
@@ -1006,7 +1154,7 @@
     function updateDraftField(field, val) {
       state.formDraft[field] = val;
       saveState();
-      if (field === 'currency') {
+      if (field === 'currency' || field === 'paymentMethod') {
         renderContent();
       }
     }
@@ -1045,7 +1193,7 @@
       state.formDraft.note = '';
       state.formDraft.time = getCurrentTimeStr();
       saveState();
-      showToast(`${newTx.type === 'income' ? 'Kirim' : 'Xarajat'} saqlandi (${formatMoney(amount, newTx.currency)})`);
+      showToast(`${newTx.type === 'income' ? 'Kirim' : 'Chiqim'} saqlandi (${formatMoney(amount, newTx.currency)})`);
       switchTab('dashboard');
     }
 
@@ -1057,13 +1205,15 @@
       const meta = getCategoryMeta(tx.type, tx.categoryName);
       return `
         <div
-          role="button"
-          tabindex="0"
-          onclick="openEditTransactionModal('${escapeHtml(tx.id)}')"
-          onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openEditTransactionModal('${escapeHtml(tx.id)}')}"
-          class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between gap-2.5 cursor-pointer transition"
+          class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between gap-2 transition"
         >
-          <div class="flex items-center gap-2.5 min-w-0">
+          <div
+            role="button"
+            tabindex="0"
+            onclick="openEditTransactionModal('${escapeHtml(tx.id)}')"
+            onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openEditTransactionModal('${escapeHtml(tx.id)}')}"
+            class="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer"
+          >
             <div
               class="w-10 h-10 rounded-2xl flex items-center justify-center text-base shrink-0"
               style="background-color: ${escapeHtml(meta.color)}20;"
@@ -1080,13 +1230,36 @@
               </p>
             </div>
           </div>
-          <div class="text-right shrink-0">
-            <p class="text-xs font-extrabold ${
-              isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
-            }">
-              ${isIncome ? '+' : '-'}${formatMoney(tx.amount, tx.currency)}
-            </p>
-            <p class="text-[10px] text-slate-400 font-semibold">Tahrirlash</p>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <div
+              onclick="openEditTransactionModal('${escapeHtml(tx.id)}')"
+              class="text-right cursor-pointer mr-0.5"
+            >
+              <p class="text-xs font-extrabold ${
+                isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+              }">
+                ${isIncome ? '+' : '-'}${formatMoney(tx.amount, tx.currency)}
+              </p>
+              <p class="text-[10px] text-slate-400 font-semibold">${isIncome ? 'Kirim' : 'Chiqim'}</p>
+            </div>
+            <button
+              type="button"
+              onclick="openEditTransactionModal('${escapeHtml(tx.id)}')"
+              class="w-8 h-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs flex items-center justify-center active:scale-95 transition"
+              title="Tahrirlash"
+              aria-label="Yozuvni tahrirlash"
+            >
+              ✏️
+            </button>
+            <button
+              type="button"
+              onclick="requestDeleteTransaction('${escapeHtml(tx.id)}')"
+              class="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200/70 dark:border-rose-800/60 text-rose-600 dark:text-rose-300 text-xs flex items-center justify-center active:scale-95 transition"
+              title="O'chirish"
+              aria-label="Yozuvni o'chirish"
+            >
+              🗑
+            </button>
           </div>
         </div>
       `;
@@ -1151,7 +1324,7 @@
               class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs font-bold text-slate-900 dark:text-white"
             >
               <option value="" ${f.type === '' ? 'selected' : ''}>Barcha turlar</option>
-              <option value="expense" ${f.type === 'expense' ? 'selected' : ''}>⬇️ Xarajat</option>
+              <option value="expense" ${f.type === 'expense' ? 'selected' : ''}>⬇️ Chiqim</option>
               <option value="income" ${f.type === 'income' ? 'selected' : ''}>⬆️ Kirim</option>
             </select>
 
@@ -1195,7 +1368,7 @@
               <strong class="text-emerald-950 dark:text-emerald-100">${formatMoney(sumInc)}</strong>
             </div>
             <div class="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200/60 dark:border-rose-800/50">
-              <span class="text-[10px] font-bold text-rose-700 dark:text-rose-300 block">Filtrlangan xarajat</span>
+              <span class="text-[10px] font-bold text-rose-700 dark:text-rose-300 block">Filtrlangan chiqim</span>
               <strong class="text-rose-950 dark:text-rose-100">${formatMoney(sumExp)}</strong>
             </div>
           </div>
@@ -1258,11 +1431,42 @@
       const tx = state.transactions.find((t) => t.id === txId);
       if (!tx) return;
 
-      const cats = tx.type === 'income' ? state.categories.income : state.categories.expense;
+      const isIncome = tx.type === 'income';
+      const cats = isIncome ? state.categories.income : state.categories.expense;
       openEditModal(
-        tx.type === 'income' ? '✏️ Kirimni tahrirlash' : '✏️ Xarajatni tahrirlash',
+        isIncome ? '✏️ Kirimni tahrirlash' : '✏️ Chiqimni tahrirlash',
         `
           <form onsubmit="submitEditTransaction(event, '${escapeHtml(tx.id)}')" class="space-y-3">
+            <!-- Type Switcher -->
+            <div class="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800">
+              <label class="cursor-pointer">
+                <input
+                  type="radio"
+                  name="edit-tx-type"
+                  value="expense"
+                  ${!isIncome ? 'checked' : ''}
+                  onchange="onEditTxTypeChange('expense')"
+                  class="sr-only peer"
+                />
+                <span class="py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 text-slate-600 dark:text-slate-300 peer-checked:bg-rose-600 peer-checked:text-white transition">
+                  ⬇️ Chiqim
+                </span>
+              </label>
+              <label class="cursor-pointer">
+                <input
+                  type="radio"
+                  name="edit-tx-type"
+                  value="income"
+                  ${isIncome ? 'checked' : ''}
+                  onchange="onEditTxTypeChange('income')"
+                  class="sr-only peer"
+                />
+                <span class="py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 text-slate-600 dark:text-slate-300 peer-checked:bg-emerald-600 peer-checked:text-white transition">
+                  ⬆️ Kirim
+                </span>
+              </label>
+            </div>
+
             <div class="grid grid-cols-3 gap-2">
               <div class="col-span-2">
                 <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Summa</label>
@@ -1367,6 +1571,15 @@
       );
     }
 
+    function onEditTxTypeChange(newType) {
+      const catSel = document.getElementById('edit-tx-category');
+      if (!catSel) return;
+      const cats = newType === 'income' ? state.categories.income : state.categories.expense;
+      catSel.innerHTML = cats.map((c) => `
+        <option value="${escapeHtml(c.name)}">${escapeHtml(c.icon)} ${escapeHtml(c.name)}</option>
+      `).join('');
+    }
+
     function submitEditTransaction(event, txId) {
       event.preventDefault();
       const tx = state.transactions.find((t) => t.id === txId);
@@ -1378,6 +1591,10 @@
         return;
       }
 
+      const selectedTypeEl = document.querySelector('input[name="edit-tx-type"]:checked');
+      if (selectedTypeEl) {
+        tx.type = selectedTypeEl.value === 'income' ? 'income' : 'expense';
+      }
       tx.amount = amount;
       tx.currency = document.getElementById('edit-tx-currency').value === 'USD' ? 'USD' : 'UZS';
       tx.categoryName = document.getElementById('edit-tx-category').value;
@@ -1396,7 +1613,7 @@
       closeEditModal();
       openConfirmModal(
         'Yozuvni o\'chirish',
-        'Ushbu kirim yoki xarajat yozuvi butunlay o\'chirilsinmi? Bu amalni ortga qaytarib bo\'lmaydi.',
+        'Ushbu kirim yoki chiqim yozuvi butunlay o\'chirilsinmi? Bu amalni ortga qaytarib bo\'lmaydi.',
         () => {
           state.transactions = state.transactions.filter((t) => t.id !== txId);
           saveState();
@@ -1410,774 +1627,6 @@
     // =========================================================================
     // 5B. TAB: NOTES (QAYDLAR)
     // =========================================================================
-    function getNoteTagBadgeClass(tag) {
-      if (tag === 'Moliya') return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200';
-      if (tag === 'Ish') return 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200';
-      if (tag === 'Shaxsiy') return 'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-200';
-      return 'bg-slate-200/80 text-slate-800 dark:bg-slate-700 dark:text-slate-200';
-    }
-
-    function renderNotesTab() {
-      const nf = state.notesFilter || { search: '', tag: '' };
-      const q = (nf.search || '').toLowerCase().trim();
-      const activeTag = nf.tag || '';
-
-      const filteredNotes = (state.notes || [])
-        .filter((n) => {
-          if (activeTag && n.tag !== activeTag) return false;
-          if (q) {
-            const hay = `${n.title || ''} ${n.content || ''} ${n.tag || ''}`.toLowerCase();
-            if (!hay.includes(q)) return false;
-          }
-          return true;
-        })
-        .sort((a, b) => {
-          if (Boolean(b.pinned) !== Boolean(a.pinned)) return b.pinned ? 1 : -1;
-          return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
-        });
-
-      return `
-        <section class="card-surface p-4 space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h2 class="text-sm font-extrabold text-slate-900 dark:text-white">Qaydlar (Notes)</h2>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">Shaxsiy eslatma va fikrlar • ${(state.notes || []).length} ta qayd</p>
-            </div>
-            <button
-              type="button"
-              onclick="openNoteEditorModal(null)"
-              class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-extrabold shadow-sm shrink-0"
-            >
-              + Yangi qayd
-            </button>
-          </div>
-
-          <input
-            id="notes-search-input"
-            type="search"
-            value="${escapeHtml(nf.search || '')}"
-            oninput="onNotesSearchInput(this.value)"
-            placeholder="Qayd sarlavhasi yoki matni bo'yicha qidirish..."
-            class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          />
-
-          <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            <button
-              type="button"
-              onclick="setNotesTagFilter('')"
-              class="px-3 py-1.5 rounded-xl text-xs font-extrabold border transition shrink-0 ${
-                activeTag === ''
-                  ? 'bg-emerald-700 text-white border-emerald-700'
-                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-              }"
-            >
-              Barchasi
-            </button>
-            ${NOTE_TAGS.map((tag) => `
-              <button
-                type="button"
-                onclick="setNotesTagFilter('${escapeHtml(tag)}')"
-                class="px-3 py-1.5 rounded-xl text-xs font-extrabold border transition shrink-0 ${
-                  activeTag === tag
-                    ? 'bg-emerald-700 text-white border-emerald-700'
-                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                }"
-              >
-                ${escapeHtml(tag)}
-              </button>
-            `).join('')}
-          </div>
-        </section>
-
-        <section class="space-y-2.5">
-          ${filteredNotes.length === 0 ? `
-            <div class="card-surface p-6 text-center space-y-2">
-              <p class="text-xs font-bold text-slate-500 dark:text-slate-400">Mos qaydlar topilmadi.</p>
-              <button
-                type="button"
-                onclick="openNoteEditorModal(null)"
-                class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
-              >
-                + Birinchi qaydni yarating
-              </button>
-            </div>
-          ` : filteredNotes.map((note) => `
-            <article class="card-surface p-4 space-y-2.5 ${note.pinned ? 'ring-1 ring-amber-400/70 dark:ring-amber-500/50' : ''}">
-              <div class="flex items-start justify-between gap-2">
-                <div class="min-w-0 space-y-1">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    ${note.pinned ? `
-                      <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200">
-                        📌 Qadalgan
-                      </span>
-                    ` : ''}
-                    <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full ${getNoteTagBadgeClass(note.tag)}">
-                      ${escapeHtml(note.tag || 'Umumiy')}
-                    </span>
-                    <span class="text-[10px] text-slate-400 font-semibold">${escapeHtml(note.updatedAt || '')}</span>
-                  </div>
-                  <h3 class="text-sm font-extrabold text-slate-900 dark:text-white break-words">
-                    ${escapeHtml(note.title || 'Sarlavhasiz qayd')}
-                  </h3>
-                </div>
-
-                <div class="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onclick="togglePinNote('${escapeHtml(note.id)}')"
-                    class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-amber-100 dark:hover:bg-amber-950/60 text-xs flex items-center justify-center transition"
-                    title="${note.pinned ? 'Qadashni olib tashlash' : 'Yuqoriga qadash'}"
-                    aria-label="Qaydni qadash"
-                  >
-                    ${note.pinned ? '📍' : '📌'}
-                  </button>
-                  <button
-                    type="button"
-                    onclick="openNoteEditorModal('${escapeHtml(note.id)}')"
-                    class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-xs flex items-center justify-center transition"
-                    title="Tahrirlash"
-                    aria-label="Qaydni tahrirlash"
-                  >
-                    ✏️
-                  </button>
-                  <button
-                    type="button"
-                    onclick="requestDeleteNote('${escapeHtml(note.id)}')"
-                    class="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-600 dark:text-rose-300 text-xs font-bold flex items-center justify-center transition"
-                    title="O'chirish"
-                    aria-label="Qaydni o'chirish"
-                  >
-                    🗑
-                  </button>
-                </div>
-              </div>
-
-              ${note.content ? `
-                <p class="text-xs text-slate-600 dark:text-slate-300 whitespace-pre-line leading-relaxed bg-slate-50 dark:bg-slate-800/60 p-3 rounded-2xl border border-slate-100 dark:border-slate-800">
-                  ${escapeHtml(note.content)}
-                </p>
-              ` : ''}
-            </article>
-          `).join('')}
-        </section>
-      `;
-    }
-
-    function onNotesSearchInput(val) {
-      state.notesFilter = state.notesFilter || { search: '', tag: '' };
-      state.notesFilter.search = val;
-      saveState();
-      renderContent();
-      setTimeout(() => {
-        const el = document.getElementById('notes-search-input');
-        if (el) {
-          el.focus();
-          const len = el.value.length;
-          try { el.setSelectionRange(len, len); } catch (e) {}
-        }
-      }, 0);
-    }
-
-    function setNotesTagFilter(tag) {
-      state.notesFilter = state.notesFilter || { search: '', tag: '' };
-      state.notesFilter.tag = tag;
-      saveState();
-      renderContent();
-    }
-
-    function openNoteEditorModal(noteId, presetTitle = '', presetContent = '', presetTag = 'Umumiy') {
-      const existing = noteId ? (state.notes || []).find((n) => n.id === noteId) : null;
-      const titleVal = existing ? existing.title : presetTitle;
-      const contentVal = existing ? existing.content : presetContent;
-      const tagVal = existing ? (existing.tag || 'Umumiy') : presetTag;
-      const pinnedVal = existing ? Boolean(existing.pinned) : false;
-
-      openEditModal(
-        existing ? '✏️ Qaydni tahrirlash' : '📝 Yangi qayd yaratish',
-        `
-          <form onsubmit="submitNoteForm(event, ${existing ? `'${escapeHtml(existing.id)}'` : 'null'})" class="space-y-3">
-            <div>
-              <label for="note-editor-title" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Sarlavha</label>
-              <input
-                id="note-editor-title"
-                type="text"
-                required
-                value="${escapeHtml(titleVal)}"
-                placeholder="Masalan: Kredit grafigi yoki muhim eslatma..."
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div class="grid grid-cols-2 gap-2.5">
-              <div>
-                <label for="note-editor-tag" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Teg / Bo'lim</label>
-                <select
-                  id="note-editor-tag"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
-                >
-                  ${NOTE_TAGS.map((t) => `
-                    <option value="${escapeHtml(t)}" ${tagVal === t ? 'selected' : ''}>${escapeHtml(t)}</option>
-                  `).join('')}
-                </select>
-              </div>
-              <div class="flex items-end">
-                <label class="w-full flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
-                  <input
-                    id="note-editor-pinned"
-                    type="checkbox"
-                    ${pinnedVal ? 'checked' : ''}
-                    class="w-4 h-4 rounded accent-emerald-600"
-                  />
-                  <span>📌 Yuqoriga qadash</span>
-                </label>
-              </div>
-            </div>
-
-            <div>
-              <label for="note-editor-content" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Matn</label>
-              <textarea
-                id="note-editor-content"
-                rows="5"
-                placeholder="Batafsil matn yozing..."
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >${escapeHtml(contentVal)}</textarea>
-            </div>
-
-            <button
-              type="submit"
-              class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm"
-            >
-              💾 Qaydni saqlash
-            </button>
-          </form>
-        `
-      );
-    }
-
-    function submitNoteForm(event, noteId) {
-      event.preventDefault();
-      const title = (document.getElementById('note-editor-title')?.value || '').trim();
-      const content = (document.getElementById('note-editor-content')?.value || '').trim();
-      const tag = document.getElementById('note-editor-tag')?.value || 'Umumiy';
-      const pinned = Boolean(document.getElementById('note-editor-pinned')?.checked);
-
-      if (!title) {
-        showToast('Qayd sarlavhasini kiriting!', 'error');
-        return;
-      }
-
-      const stamp = `${getCurrentDateStr()} ${getCurrentTimeStr()}`;
-      state.notes = state.notes || [];
-
-      if (noteId) {
-        const target = state.notes.find((n) => n.id === noteId);
-        if (target) {
-          target.title = title;
-          target.content = content;
-          target.tag = tag;
-          target.pinned = pinned;
-          target.updatedAt = stamp;
-        }
-        showToast('Qayd yangilandi');
-      } else {
-        state.notes.unshift({
-          id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          title,
-          content,
-          tag,
-          pinned,
-          updatedAt: stamp
-        });
-        showToast('Yangi qayd saqlandi');
-      }
-
-      saveState();
-      closeEditModal();
-      if (state.activeTab === 'notes') {
-        renderContent();
-      }
-    }
-
-    function togglePinNote(noteId) {
-      const target = (state.notes || []).find((n) => n.id === noteId);
-      if (!target) return;
-      target.pinned = !target.pinned;
-      target.updatedAt = `${getCurrentDateStr()} ${getCurrentTimeStr()}`;
-      saveState();
-      renderContent();
-      showToast(target.pinned ? 'Qayd yuqoriga qadandi' : 'Qadash olib tashlandi', 'info');
-    }
-
-    function requestDeleteNote(noteId) {
-      openConfirmModal(
-        'Qaydni o\'chirish',
-        'Ushbu qaydni o\'chirishni tasdiqlaysizmi?',
-        () => {
-          state.notes = (state.notes || []).filter((n) => n.id !== noteId);
-          saveState();
-          renderContent();
-          showToast('Qayd o\'chirildi', 'info');
-        },
-        'O\'chirish'
-      );
-    }
-
-    // =========================================================================
-    // 5C. TAB: KALENDAR (MONTHLY CALENDAR & EVENTS/TRANSACTIONS)
-    // =========================================================================
-    function shiftYearMonth(ym, deltaMonths) {
-      const base = /^\d{4}-\d{2}$/.test(ym || '') ? ym : getCurrentMonthStr();
-      const [yStr, mStr] = base.split('-');
-      const d = new Date(parseInt(yStr, 10), parseInt(mStr, 10) - 1 + deltaMonths, 1);
-      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
-    }
-
-    function getCalendarEventTypeMeta(type) {
-      return CALENDAR_EVENT_TYPES.find((t) => t.id === type) || CALENDAR_EVENT_TYPES[0];
-    }
-
-    function renderCalendarTab() {
-      const today = getCurrentDateStr();
-      const calMonth = /^\d{4}-\d{2}$/.test(state.calendarMonth || '') ? state.calendarMonth : getCurrentMonthStr();
-      const selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(state.selectedCalendarDate || '')
-        ? state.selectedCalendarDate
-        : today;
-
-      const [yearNum, monthNum] = calMonth.split('-').map((x) => parseInt(x, 10));
-      const firstDayOfMonth = new Date(yearNum, monthNum - 1, 1);
-      const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
-      // Monday = 0 ... Sunday = 6
-      const startWeekday = (firstDayOfMonth.getDay() + 6) % 7;
-
-      const eventsByDate = {};
-      (state.calendarEvents || []).forEach((ev) => {
-        if (!ev || !ev.date) return;
-        if (!eventsByDate[ev.date]) eventsByDate[ev.date] = [];
-        eventsByDate[ev.date].push(ev);
-      });
-
-      const txByDate = {};
-      (state.transactions || []).forEach((tx) => {
-        if (!tx || !tx.date) return;
-        if (!txByDate[tx.date]) txByDate[tx.date] = [];
-        txByDate[tx.date].push(tx);
-      });
-
-      const cells = [];
-      for (let i = 0; i < startWeekday; i++) {
-        cells.push(`<div class="h-12 rounded-xl bg-slate-50/40 dark:bg-slate-900/30"></div>`);
-      }
-
-      const weekDays = ['Du', 'Se', 'Cho', 'Pa', 'Ju', 'Sha', 'Ya'];
-
-      for (let day = 1; day <= daysInMonth; day++) {
-        const dateStr = `${yearNum}-${pad2(monthNum)}-${pad2(day)}`;
-        const isSelected = dateStr === selectedDate;
-        const isToday = dateStr === today;
-        const dayEvents = eventsByDate[dateStr] || [];
-        const dayTx = txByDate[dateStr] || [];
-        const hasPendingEvent = dayEvents.some((e) => !e.completed);
-        const hasAnyEvent = dayEvents.length > 0;
-        const hasTx = dayTx.length > 0;
-
-        cells.push(`
-          <button
-            type="button"
-            onclick="selectCalendarDay('${dateStr}')"
-            class="h-12 rounded-xl border flex flex-col items-center justify-center relative transition active:scale-95 ${
-              isSelected
-                ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm font-extrabold'
-                : isToday
-                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 border-emerald-400 dark:border-emerald-700 font-extrabold'
-                : 'bg-white dark:bg-slate-800/75 text-slate-800 dark:text-slate-200 border-slate-200/70 dark:border-slate-700/70 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold'
-            }"
-          >
-            <span class="text-xs leading-none">${day}</span>
-            <div class="flex items-center gap-1 mt-1.5 h-1.5">
-              ${hasAnyEvent ? `
-                <span class="w-1.5 h-1.5 rounded-full ${
-                  isSelected
-                    ? 'bg-amber-300'
-                    : hasPendingEvent
-                    ? 'bg-amber-500'
-                    : 'bg-sky-500'
-                }"></span>
-              ` : ''}
-              ${hasTx ? `
-                <span class="w-1.5 h-1.5 rounded-full ${
-                  isSelected ? 'bg-emerald-200' : 'bg-emerald-500'
-                }"></span>
-              ` : ''}
-            </div>
-          </button>
-        `);
-      }
-
-      const selectedEvents = (eventsByDate[selectedDate] || [])
-        .slice()
-        .sort((a, b) => String(a.time || '00:00').localeCompare(String(b.time || '00:00')));
-      const selectedTx = (txByDate[selectedDate] || [])
-        .slice()
-        .sort((a, b) => String(b.time || '00:00').localeCompare(String(a.time || '00:00')));
-
-      return `
-        <!-- Monthly Calendar Grid -->
-        <section class="card-surface p-4 space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h2 class="text-sm font-extrabold text-slate-900 dark:text-white">${escapeHtml(formatMonthLabel(calMonth))}</h2>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">
-                <span class="inline-flex items-center gap-1 mr-2"><span class="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>Eslatma/Reja</span>
-                <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>Kirim/Xarajat</span>
-              </p>
-            </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onclick="jumpToTodayInCalendar()"
-                class="px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-[11px] font-extrabold border border-emerald-200/70 dark:border-emerald-800"
-              >
-                Bugun
-              </button>
-              <button
-                type="button"
-                onclick="shiftCalendarMonth(-1)"
-                class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-extrabold flex items-center justify-center"
-                aria-label="Oldingi oy"
-              >
-                ‹
-              </button>
-              <button
-                type="button"
-                onclick="shiftCalendarMonth(1)"
-                class="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-extrabold flex items-center justify-center"
-                aria-label="Keyingi oy"
-              >
-                ›
-              </button>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-7 gap-1 text-center">
-            ${weekDays.map((wd) => `
-              <div class="text-[10px] font-extrabold text-slate-400 dark:text-slate-500 py-1">${wd}</div>
-            `).join('')}
-            ${cells.join('')}
-          </div>
-        </section>
-
-        <!-- Selected Date Details, Events & Transactions -->
-        <section class="card-surface p-4 space-y-3">
-          <div class="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2.5">
-            <div>
-              <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">📅 ${escapeHtml(selectedDate)}</h3>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">
-                ${selectedEvents.length} ta reja/eslatma • ${selectedTx.length} ta moliyaviy amal
-              </p>
-            </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onclick="openCalendarEventModal(null, '${escapeHtml(selectedDate)}')"
-                class="px-2.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow-sm"
-              >
-                + Reja/Eslatma
-              </button>
-              <button
-                type="button"
-                onclick="quickAddNoteForDate('${escapeHtml(selectedDate)}')"
-                class="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-[11px] font-extrabold"
-              >
-                + Qayd
-              </button>
-            </div>
-          </div>
-
-          <!-- Calendar Events List -->
-          <div class="space-y-2">
-            <p class="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Rejalar va eslatmalar
-            </p>
-            ${selectedEvents.length === 0 ? `
-              <p class="text-xs text-slate-400 py-2">Bu kunga reja yoki eslatma kiritilmagan.</p>
-            ` : selectedEvents.map((ev) => {
-              const tMeta = getCalendarEventTypeMeta(ev.type);
-              return `
-                <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200/70 dark:border-slate-700/70 flex items-start justify-between gap-2">
-                  <div class="flex items-start gap-2.5 min-w-0">
-                    <button
-                      type="button"
-                      onclick="toggleCalendarEventComplete('${escapeHtml(ev.id)}')"
-                      class="w-6 h-6 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 transition ${
-                        ev.completed
-                          ? 'bg-emerald-600 border-emerald-600 text-white'
-                          : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-transparent'
-                      }"
-                      aria-label="Bajarilganini belgilash"
-                    >
-                      ✓
-                    </button>
-                    <div class="min-w-0">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
-                          🕒 ${escapeHtml(ev.time || '--:--')}
-                        </span>
-                        <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full ${tMeta.badgeClass}">
-                          ${escapeHtml(tMeta.icon)} ${escapeHtml(ev.type || 'Eslatma')}
-                        </span>
-                      </div>
-                      <p class="text-xs font-extrabold mt-0.5 break-words ${
-                        ev.completed
-                          ? 'line-through text-slate-400 dark:text-slate-500'
-                          : 'text-slate-900 dark:text-white'
-                      }">
-                        ${escapeHtml(ev.title)}
-                      </p>
-                      ${ev.note ? `
-                        <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 break-words">${escapeHtml(ev.note)}</p>
-                      ` : ''}
-                    </div>
-                  </div>
-
-                  <div class="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onclick="openCalendarEventModal('${escapeHtml(ev.id)}', '${escapeHtml(selectedDate)}')"
-                      class="w-8 h-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs flex items-center justify-center"
-                      title="Tahrirlash"
-                    >
-                      ✏️
-                    </button>
-                    <button
-                      type="button"
-                      onclick="requestDeleteCalendarEvent('${escapeHtml(ev.id)}')"
-                      class="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 text-xs font-bold flex items-center justify-center"
-                      title="O'chirish"
-                    >
-                      🗑
-                    </button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-
-          <!-- Transactions on Selected Date -->
-          <div class="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <div class="flex items-center justify-between">
-              <p class="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Shu kundagi kirim va xarajatlar
-              </p>
-              <button
-                type="button"
-                onclick="openAddTransactionForDate('${escapeHtml(selectedDate)}')"
-                class="text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400 hover:underline"
-              >
-                + Amal qo'shish
-              </button>
-            </div>
-            ${selectedTx.length === 0 ? `
-              <p class="text-xs text-slate-400 py-1.5">Bu kunga moliyaviy yozuv qayd etilmagan.</p>
-            ` : `
-              <div class="space-y-2">
-                ${selectedTx.map((tx) => renderTransactionRowHtml(tx)).join('')}
-              </div>
-            `}
-          </div>
-        </section>
-      `;
-    }
-
-    function shiftCalendarMonth(delta) {
-      state.calendarMonth = shiftYearMonth(state.calendarMonth, delta);
-      const [yStr, mStr] = state.calendarMonth.split('-');
-      const daysInNewMonth = new Date(parseInt(yStr, 10), parseInt(mStr, 10), 0).getDate();
-      const curDay = parseInt((state.selectedCalendarDate || '').split('-')[2] || '1', 10);
-      const safeDay = Math.min(daysInNewMonth, Math.max(1, curDay));
-      state.selectedCalendarDate = `${state.calendarMonth}-${pad2(safeDay)}`;
-      saveState();
-      renderContent();
-    }
-
-    function jumpToTodayInCalendar() {
-      const today = getCurrentDateStr();
-      state.selectedCalendarDate = today;
-      state.calendarMonth = today.slice(0, 7);
-      saveState();
-      renderContent();
-    }
-
-    function selectCalendarDay(dateStr) {
-      state.selectedCalendarDate = dateStr;
-      if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-        state.calendarMonth = dateStr.slice(0, 7);
-      }
-      saveState();
-      renderContent();
-    }
-
-    function quickAddNoteForDate(dateStr) {
-      openNoteEditorModal(null, `Sana: ${dateStr}`, '', 'Umumiy');
-    }
-
-    function openAddTransactionForDate(dateStr) {
-      state.formDraft.date = dateStr;
-      saveState();
-      switchTab('add');
-    }
-
-    function openCalendarEventModal(eventId, defaultDate) {
-      const existing = eventId ? (state.calendarEvents || []).find((e) => e.id === eventId) : null;
-      const dateVal = existing ? existing.date : (defaultDate || state.selectedCalendarDate || getCurrentDateStr());
-      const timeVal = existing ? (existing.time || '09:00') : '09:00';
-      const titleVal = existing ? existing.title : '';
-      const noteVal = existing ? (existing.note || '') : '';
-      const typeVal = existing ? (existing.type || 'Eslatma') : 'Eslatma';
-
-      openEditModal(
-        existing ? '✏️ Reja / eslatmani tahrirlash' : '📅 Yangi reja yoki eslatma',
-        `
-          <form onsubmit="submitCalendarEventForm(event, ${existing ? `'${escapeHtml(existing.id)}'` : 'null'})" class="space-y-3">
-            <div>
-              <label for="cal-ev-title" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Sarlavha</label>
-              <input
-                id="cal-ev-title"
-                type="text"
-                required
-                value="${escapeHtml(titleVal)}"
-                placeholder="Masalan: Kredit to'lovi yoki uchrashuv..."
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div class="grid grid-cols-2 gap-2.5">
-              <div>
-                <label for="cal-ev-date" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Sana</label>
-                <input
-                  id="cal-ev-date"
-                  type="date"
-                  required
-                  value="${escapeHtml(dateVal)}"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label for="cal-ev-time" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Vaqt</label>
-                <input
-                  id="cal-ev-time"
-                  type="time"
-                  value="${escapeHtml(timeVal)}"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label for="cal-ev-type" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Turi</label>
-              <select
-                id="cal-ev-type"
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
-              >
-                ${CALENDAR_EVENT_TYPES.map((t) => `
-                  <option value="${escapeHtml(t.id)}" ${typeVal === t.id ? 'selected' : ''}>
-                    ${escapeHtml(t.icon)} ${escapeHtml(t.label)}
-                  </option>
-                `).join('')}
-              </select>
-            </div>
-
-            <div>
-              <label for="cal-ev-note" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Izoh</label>
-              <input
-                id="cal-ev-note"
-                type="text"
-                value="${escapeHtml(noteVal)}"
-                placeholder="Qo'shimcha eslatma..."
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <button
-              type="submit"
-              class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm"
-            >
-              💾 Saqlash
-            </button>
-          </form>
-        `
-      );
-    }
-
-    function submitCalendarEventForm(event, eventId) {
-      event.preventDefault();
-      const title = (document.getElementById('cal-ev-title')?.value || '').trim();
-      const date = document.getElementById('cal-ev-date')?.value || getCurrentDateStr();
-      const time = document.getElementById('cal-ev-time')?.value || '09:00';
-      const type = document.getElementById('cal-ev-type')?.value || 'Eslatma';
-      const note = (document.getElementById('cal-ev-note')?.value || '').trim();
-
-      if (!title) {
-        showToast('Sarlavhani kiriting!', 'error');
-        return;
-      }
-
-      state.calendarEvents = state.calendarEvents || [];
-      if (eventId) {
-        const target = state.calendarEvents.find((e) => e.id === eventId);
-        if (target) {
-          target.title = title;
-          target.date = date;
-          target.time = time;
-          target.type = type;
-          target.note = note;
-        }
-        showToast('Kalendar yozuvi yangilandi');
-      } else {
-        state.calendarEvents.push({
-          id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          title,
-          date,
-          time,
-          type,
-          note,
-          completed: false
-        });
-        showToast('Kalendarga yangi yozuv qo\'shildi');
-      }
-
-      state.selectedCalendarDate = date;
-      if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        state.calendarMonth = date.slice(0, 7);
-      }
-
-      saveState();
-      closeEditModal();
-      renderContent();
-    }
-
-    function toggleCalendarEventComplete(eventId) {
-      const target = (state.calendarEvents || []).find((e) => e.id === eventId);
-      if (!target) return;
-      target.completed = !target.completed;
-      saveState();
-      renderContent();
-      showToast(target.completed ? 'Bajarildi deb belgilandi' : 'Faol holatga qaytarildi', 'info');
-    }
-
-    function requestDeleteCalendarEvent(eventId) {
-      openConfirmModal(
-        'Yozuvni o\'chirish',
-        'Ushbu reja yoki eslatmani kalendardan o\'chirishni tasdiqlaysizmi?',
-        () => {
-          state.calendarEvents = (state.calendarEvents || []).filter((e) => e.id !== eventId);
-          saveState();
-          renderContent();
-          showToast('Kalendar yozuvi o\'chirildi', 'info');
-        },
-        'O\'chirish'
-      );
-    }
-
     // =========================================================================
     // 6. TAB 4: SOZLAMALAR (SETTINGS, CUSTOM CATEGORIES, BACKUP, PWA)
     // =========================================================================
@@ -2231,7 +1680,7 @@
                   id="new-cat-type"
                   class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
                 >
-                  <option value="expense">Xarajat</option>
+                  <option value="expense">Chiqim</option>
                   <option value="income">Kirim</option>
                 </select>
               </div>
@@ -2273,7 +1722,7 @@
           </form>
 
           <div class="space-y-2 pt-1">
-            <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400">Xarajat kategoriyalari (${state.categories.expense.length})</p>
+            <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400">Chiqim kategoriyalari (${state.categories.expense.length})</p>
             <div class="flex flex-wrap gap-1.5">
               ${state.categories.expense.map((c) => `
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200 border border-slate-200/70 dark:border-slate-700">
@@ -2374,7 +1823,7 @@
         <section class="card-surface p-4 space-y-2.5 border-rose-200/80 dark:border-rose-900/60">
           <h3 class="text-sm font-extrabold text-rose-700 dark:text-rose-400">Ma'lumotlarni tozalash / Tiklash</h3>
           <p class="text-[11px] text-slate-500 dark:text-slate-400">
-            Barcha shaxsiy kirim, xarajat, kategoriya va sozlamalarni o'chirib, boshlang'ich holatga qaytarish.
+            Barcha shaxsiy kirim, chiqim, kategoriya va sozlamalarni o'chirib, boshlang'ich holatga qaytarish.
           </p>
           <button
             type="button"
@@ -2413,18 +1862,18 @@
       const defaultColor = isIncome ? '#059669' : '#0d9488';
 
       openEditModal(
-        isIncome ? '➕ Yangi kirim kategoriyasi' : '➕ Yangi xarajat kategoriyasi',
+        isIncome ? '➕ Yangi kirim kategoriyasi' : '➕ Yangi chiqim kategoriyasi',
         `
           <form onsubmit="submitCategoryFromModal(event, '${targetType}')" class="space-y-3.5">
             <div>
               <label for="modal-cat-name" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                ${isIncome ? 'Kirim kategoriya nomi' : 'Xarajat kategoriya nomi'}
+                ${isIncome ? 'Kirim kategoriya nomi' : 'Chiqim kategoriya nomi'}
               </label>
               <input
                 id="modal-cat-name"
                 type="text"
                 required
-                placeholder="${isIncome ? 'Masalan: Frilans, Dividend...' : 'Masalan: Kredit, Kutilmagan harajat...'}"
+                placeholder="${isIncome ? 'Masalan: Frilans, Dividend...' : 'Masalan: Kredit, Kutilmagan chiqim...'}"
                 class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
@@ -2574,7 +2023,7 @@
         rows.push([
           tx.date,
           tx.time || '',
-          tx.type === 'income' ? 'Kirim' : 'Xarajat',
+          tx.type === 'income' ? 'Kirim' : 'Chiqim',
           tx.categoryName,
           tx.amount,
           tx.currency || 'UZS',
@@ -2896,6 +2345,36 @@
         <section class="card-surface p-4 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div>
+              <h2 class="text-sm font-extrabold text-slate-900 dark:text-white">${escapeHtml(formatMonthLabel(ym))}</h2>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                <span class="inline-flex items-center gap-1 mr-2"><span class="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>Eslatma/Reja</span>
+                <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>Kirim/Chiqim</span>
+              </p>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                onclick="shiftCalendarMonth(-1)"
+                class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-extrabold text-sm flex items-center justify-center"
+                title="Oldingi oy"
+              >‹</button>
+              <button
+                type="button"
+                onclick="jumpCalendarToday()"
+                class="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-extrabold"
+              >
+                Bugun
+              </button>
+              <button
+                type="button"
+                onclick="shiftCalendarMonth(1)"
+                class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-extrabold text-sm flex items-center justify-center"
+                title="Keyingi oy"
+              >›</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-7 gap-1 text-center">
               <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">📅 ${escapeHtml(selectedDate)}</h3>
               <p class="text-[11px] text-slate-500 dark:text-slate-400">Tanlangan kun bo'yicha hisob va rejalar</p>
             </div>
@@ -2974,7 +2453,7 @@
           <div class="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800">
             <h4 class="text-xs font-extrabold text-slate-800 dark:text-slate-200">Kunlik tranzaksiyalar (${dayTx.length})</h4>
             ${dayTx.length === 0 ? `
-              <p class="text-[11px] text-slate-400 py-2">Ushbu kunda kirim yoki xarajat qayd etilmagan.</p>
+              <p class="text-[11px] text-slate-400 py-2">Ushbu kunda kirim yoki chiqim qayd etilmagan.</p>
             ` : `
               <div class="space-y-2">
                 ${dayTx.map((tx) => renderTransactionRowHtml(tx)).join('')}
@@ -3503,7 +2982,7 @@
               onclick="sendCalcToTransaction('expense', '${escapeHtml(state.settings.defaultCurrency)}')"
               class="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm"
             >
-              ⬇️ Xarajatga o'tkazish
+              ⬇️ Chiqimga o'tkazish
             </button>
             <button
               type="button"
@@ -3629,7 +3108,7 @@
         if (appleLink) appleLink.href = iconUrl;
 
         const manifest = {
-          name: 'Shaxsiy Hisob — Shaxsiy Kirim va Xarajatlar',
+          name: 'Shaxsiy Hisob — Shaxsiy Kirim va Chiqimlar',
           short_name: 'Shaxsiy Hisob',
           start_url: '.',
           display: 'standalone',
