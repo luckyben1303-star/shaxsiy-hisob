@@ -16,19 +16,22 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif']
+    if (window.tailwind) {
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif']
+            }
           }
         }
-      }
-    };
+      };
+    }
   </script>
   <style>
     * {
+      box-sizing: border-box;
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       -webkit-tap-highlight-color: transparent;
     }
@@ -50,7 +53,7 @@
     .android-frame {
       width: 100%;
       max-width: 460px;
-      min-height: 100vh;
+      min-height: 100dvh;
       margin: 0 auto;
       background-color: #f8fafc;
       position: relative;
@@ -195,7 +198,7 @@
       </div>
     </div>
 
-    <!-- Custom Confirm Modal (No browser confirm()) -->
+    <!-- Custom Confirm Modal -->
     <div id="confirm-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-[2px] flex items-center justify-center p-4">
       <div class="bg-white dark:bg-slate-900 w-full max-w-sm rounded-3xl p-5 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
         <div class="space-y-1.5">
@@ -223,10 +226,38 @@
   </div>
 
   <script>
-    // =========================================================================
-    // 1. CONSTANTS, SEED DATA & LOCAL STORAGE
-    // =========================================================================
     const STORAGE_KEY = 'shaxsiy_hisob_android_v1';
+    const memoryStorage = new Map();
+    let storageNoticeShown = false;
+
+    function safeStorageGet(key) {
+      try {
+        return window.localStorage.getItem(key);
+      } catch (e) {
+        if (!storageNoticeShown) {
+          storageNoticeShown = true;
+          setTimeout(() => showToast('Brauzer xotirasi cheklangan — vaqtinchalik xotira faol', 'info'), 300);
+        }
+        return memoryStorage.has(key) ? memoryStorage.get(key) : null;
+      }
+    }
+
+    function safeStorageSet(key, value) {
+      memoryStorage.set(key, value);
+      try {
+        window.localStorage.setItem(key, value);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function safeStorageRemove(key) {
+      memoryStorage.delete(key);
+      try {
+        window.localStorage.removeItem(key);
+      } catch (e) {}
+    }
 
     const DEFAULT_EXPENSE_CATEGORIES = [
       { id: 'cat_housing', name: 'Uy-joy va ijara', icon: '🏠', color: '#0284c7' },
@@ -254,14 +285,6 @@
       { id: "O'tkazma", label: "O'tkazma", icon: '🏦' }
     ];
 
-    const NOTE_TAGS = ['Shaxsiy', 'Moliya', 'Ish', 'Kitob/G\'oya'];
-
-    const CALENDAR_EVENT_TYPES = [
-      { id: 'Eslatma', label: 'Eslatma', icon: '🔔', badgeClass: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200' },
-      { id: 'To\'lov', label: 'To\'lov', icon: '💳', badgeClass: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200' },
-      { id: 'Reja', label: 'Reja', icon: '📌', badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200' }
-    ];
-
     function pad2(n) {
       return String(n).padStart(2, '0');
     }
@@ -279,11 +302,6 @@
     function getCurrentTimeStr() {
       const now = new Date();
       return `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-    }
-
-    function getCurrentDateTimeStamp() {
-      const now = new Date();
-      return `${getCurrentDateStr()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
     }
 
     function formatMonthLabel(ym) {
@@ -306,9 +324,6 @@
         .replace(/'/g, '&#39;');
     }
 
-    /**
-     * Parses Uzbek currency inputs like "125 000", "125,000.50", "125000" safely.
-     */
     function parseAmountInput(raw) {
       if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
       const cleaned = String(raw ?? '')
@@ -341,9 +356,6 @@
       return `${Math.round(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} so'm`;
     }
 
-    /**
-     * Converts transaction amount into user's preferred currency for summary cards.
-     */
     function toDisplayCurrency(tx) {
       const targetCurr = state.settings.defaultCurrency || 'UZS';
       const rate = Math.max(100, Number(state.settings.usdRate) || 12800);
@@ -471,12 +483,10 @@
     function loadState() {
       const defaults = createInitialState();
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = safeStorageGet(STORAGE_KEY);
         if (!raw) return defaults;
         const parsed = JSON.parse(raw);
 
-        // Merge missing required default expense categories ("Kredit", "Kutilmagan chiqimlar")
-        // for existing users while preserving their custom categories and order.
         const existingExpense = Array.isArray(parsed.categories?.expense) && parsed.categories.expense.length
           ? [...parsed.categories.expense]
           : [...defaults.categories.expense];
@@ -536,7 +546,7 @@
         };
 
         if (categoriesMigrated) {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(mergedState));
+          safeStorageSet(STORAGE_KEY, JSON.stringify(mergedState));
         }
 
         return mergedState;
@@ -546,18 +556,11 @@
     }
 
     function saveState() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch (err) {
-        showToast('Xotiraga saqlashda xatolik yuz berdi!', 'error');
-      }
+      safeStorageSet(STORAGE_KEY, JSON.stringify(state));
     }
 
     let state = loadState();
 
-    // =========================================================================
-    // 2. THEME, TOAST & MODALS
-    // =========================================================================
     function applyTheme() {
       const isDark = state.theme === 'dark';
       document.documentElement.classList.toggle('dark', isDark);
@@ -590,7 +593,7 @@
       `;
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => {
-        container.innerHTML = '';
+        if (container) container.innerHTML = '';
       }, 2700);
     }
 
@@ -642,9 +645,7 @@
       return Array.from(monthsSet).sort((a, b) => b.localeCompare(a));
     }
 
-    // =========================================================================
-    // 3. TAB 1: ASOSIY (DASHBOARD)
-    // =========================================================================
+    // DASHBOARD
     function renderDashboardTab() {
       const selectedMonth = state.dashboardMonth || getCurrentMonthStr();
       const months = getAvailableMonths();
@@ -662,13 +663,8 @@
       const expenseByCat = {};
       const incomeByCat = {};
 
-      // Initialize all expense and income categories with 0 so every category is shown
-      (state.categories.expense || []).forEach((c) => {
-        expenseByCat[c.name] = 0;
-      });
-      (state.categories.income || []).forEach((c) => {
-        incomeByCat[c.name] = 0;
-      });
+      (state.categories.expense || []).forEach((c) => { expenseByCat[c.name] = 0; });
+      (state.categories.income || []).forEach((c) => { incomeByCat[c.name] = 0; });
 
       monthTx.forEach((tx) => {
         const displayAmt = toDisplayCurrency(tx);
@@ -689,7 +685,6 @@
         }
       });
 
-      // Overall wallet balances across all transactions
       let totalUzsBalance = 0;
       let totalUsdBalance = 0;
       state.transactions.forEach((tx) => {
@@ -699,7 +694,6 @@
         else totalUzsBalance += signed;
       });
 
-      // UZS balance card colors: < 100 000 -> red, < 500 000 -> yellow/amber, otherwise emerald
       let uzsCardClass = 'from-emerald-700 to-teal-800 text-white';
       let uzsSubClass = 'text-emerald-100';
       let uzsBadgeText = 'Barqaror';
@@ -713,7 +707,6 @@
         uzsBadgeText = '⚠️ 500 mingdan kam';
       }
 
-      // USD balance card colors: < 5 -> red, < 20 -> yellow/amber, otherwise emerald/teal
       let usdCardClass = 'from-emerald-700 to-teal-800 text-white';
       let usdSubClass = 'text-emerald-100';
       let usdBadgeText = 'Barqaror';
@@ -748,7 +741,6 @@
       const recentTx = monthTx.slice(0, 6);
 
       return `
-        <!-- Month Selector & Balance Summary -->
         <section class="card-surface p-4 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div>
@@ -767,7 +759,6 @@
             </select>
           </div>
 
-          <!-- UZS Balance Card -->
           <div class="p-3.5 rounded-2xl bg-gradient-to-br ${uzsCardClass} shadow-sm transition-colors">
             <div class="flex items-center justify-between text-[11px] ${uzsSubClass} font-semibold">
               <span>🇺🇿 So'm balansi (UZS)</span>
@@ -788,7 +779,6 @@
             </div>
           </div>
 
-          <!-- USD Balance Card (Matching size & threshold alerts) -->
           <div class="p-3.5 rounded-2xl bg-gradient-to-br ${usdCardClass} shadow-sm transition-colors">
             <div class="flex items-center justify-between text-[11px] ${usdSubClass} font-semibold">
               <span>🇺🇸 Dollar balansi (USD)</span>
@@ -809,7 +799,6 @@
             </div>
           </div>
 
-          <!-- Combined Monthly Income vs Expense Summary -->
           <div class="grid grid-cols-2 gap-2.5">
             <div class="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-800/60">
               <div class="flex items-center justify-between text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
@@ -833,13 +822,11 @@
           </div>
         </section>
 
-        <!-- Visual Category Breakdown (Top 5 Expense Categories with Sum and Percentage) -->
         <section class="card-surface p-4 space-y-3">
           <div class="flex items-center justify-between">
             <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">Chiqimlar kategoriyalar kesimida</h3>
             <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Top ${catBreakdown.length}</span>
           </div>
-
           <div class="space-y-2.5">
             ${catBreakdown.map((item) => `
               <div class="space-y-1">
@@ -862,13 +849,11 @@
           </div>
         </section>
 
-        <!-- Visual Income Category Breakdown (Top 3 Income Categories with Sum and Percentage) -->
         <section class="card-surface p-4 space-y-3">
           <div class="flex items-center justify-between">
             <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">Kirimlar kategoriyalar kesimida</h3>
             <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Top ${incomeCatBreakdown.length}</span>
           </div>
-
           <div class="space-y-2.5">
             ${incomeCatBreakdown.map((item) => `
               <div class="space-y-1">
@@ -891,7 +876,6 @@
           </div>
         </section>
 
-        <!-- Recent Transactions -->
         <section class="card-surface p-4 space-y-2.5">
           <div class="flex items-center justify-between">
             <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">So'nggi amallar</h3>
@@ -903,7 +887,6 @@
               Barchasi →
             </button>
           </div>
-
           ${recentTx.length === 0 ? `
             <p class="text-xs text-slate-400 text-center py-4">Hozircha amallar kiritilmagan.</p>
           ` : `
@@ -921,9 +904,7 @@
       renderContent();
     }
 
-    // =========================================================================
-    // 4. TAB 2: QO'SHISH (ADD TRANSACTION)
-    // =========================================================================
+    // ADD TRANSACTION
     function renderAddTab() {
       const draft = state.formDraft;
       const isIncome = draft.type === 'income';
@@ -950,15 +931,12 @@
           </div>
 
           <form onsubmit="submitNewTransaction(event)" class="space-y-3.5">
-            <!-- Type Toggle -->
             <div class="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800">
               <button
                 type="button"
                 onclick="setDraftType('expense')"
                 class="py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
-                  !isIncome
-                    ? 'bg-rose-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300'
+                  !isIncome ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'
                 }"
               >
                 <span>⬇️</span>
@@ -968,9 +946,7 @@
                 type="button"
                 onclick="setDraftType('income')"
                 class="py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
-                  isIncome
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300'
+                  isIncome ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300'
                 }"
               >
                 <span>⬆️</span>
@@ -978,12 +954,9 @@
               </button>
             </div>
 
-            <!-- Amount + Currency -->
             <div class="grid grid-cols-3 gap-2">
               <div class="col-span-2">
-                <label for="add-amount-input" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Summa
-                </label>
+                <label for="add-amount-input" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Summa</label>
                 <input
                   id="add-amount-input"
                   type="text"
@@ -996,9 +969,7 @@
                 />
               </div>
               <div>
-                <label for="add-currency-select" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Valyuta
-                </label>
+                <label for="add-currency-select" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Valyuta</label>
                 <select
                   id="add-currency-select"
                   onchange="updateDraftField('currency', this.value)"
@@ -1010,7 +981,6 @@
               </div>
             </div>
 
-            <!-- Quick Uzbek Amount Chips -->
             <div class="flex flex-wrap gap-1.5">
               ${(draft.currency === 'USD'
                 ? [5, 10, 20, 50, 100]
@@ -1026,11 +996,8 @@
               `).join('')}
             </div>
 
-            <!-- Category Selector -->
             <div>
-              <label for="add-category-select" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Kategoriya
-              </label>
+              <label for="add-category-select" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Kategoriya</label>
               <select
                 id="add-category-select"
                 onchange="updateDraftField('categoryName', this.value)"
@@ -1044,7 +1011,6 @@
               </select>
             </div>
 
-            <!-- Payment Method -->
             <div>
               <span class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">To'lov turi</span>
               <div class="grid grid-cols-3 gap-1.5">
@@ -1068,7 +1034,6 @@
               </div>
             </div>
 
-            <!-- Date & Time -->
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label for="add-date-input" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Sana</label>
@@ -1093,7 +1058,6 @@
               </div>
             </div>
 
-            <!-- Short Note -->
             <div>
               <label for="add-note-input" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Qisqa izoh</label>
               <input
@@ -1197,16 +1161,12 @@
       switchTab('dashboard');
     }
 
-    // =========================================================================
-    // 5. TAB 3: TARIX (HISTORY)
-    // =========================================================================
+    // HISTORY
     function renderTransactionRowHtml(tx) {
       const isIncome = tx.type === 'income';
       const meta = getCategoryMeta(tx.type, tx.categoryName);
       return `
-        <div
-          class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between gap-2 transition"
-        >
+        <div class="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70 flex items-center justify-between gap-2 transition">
           <div
             role="button"
             tabindex="0"
@@ -1231,10 +1191,7 @@
             </div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <div
-              onclick="openEditTransactionModal('${escapeHtml(tx.id)}')"
-              class="text-right cursor-pointer mr-0.5"
-            >
+            <div onclick="openEditTransactionModal('${escapeHtml(tx.id)}')" class="text-right cursor-pointer mr-0.5">
               <p class="text-xs font-extrabold ${
                 isIncome ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
               }">
@@ -1248,18 +1205,14 @@
               class="w-8 h-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs flex items-center justify-center active:scale-95 transition"
               title="Tahrirlash"
               aria-label="Yozuvni tahrirlash"
-            >
-              ✏️
-            </button>
+            >✏️</button>
             <button
               type="button"
               onclick="requestDeleteTransaction('${escapeHtml(tx.id)}')"
               class="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200/70 dark:border-rose-800/60 text-rose-600 dark:text-rose-300 text-xs flex items-center justify-center active:scale-95 transition"
               title="O'chirish"
               aria-label="Yozuvni o'chirish"
-            >
-              🗑
-            </button>
+            >🗑</button>
           </div>
         </div>
       `;
@@ -1303,9 +1256,7 @@
               type="button"
               onclick="resetHistoryFilters()"
               class="text-xs font-bold text-rose-600 dark:text-rose-400 hover:underline shrink-0"
-            >
-              Tozalash
-            </button>
+            >Tozalash</button>
           </div>
 
           <input
@@ -1380,7 +1331,6 @@
               Topilgan yozuvlar (${filtered.length} ta)
             </h3>
           </div>
-
           ${filtered.length === 0 ? `
             <div class="text-center py-8 px-3">
               <p class="text-xs font-semibold text-slate-500 dark:text-slate-400">Filtr bo'yicha yozuvlar topilmadi.</p>
@@ -1415,13 +1365,7 @@
     }
 
     function resetHistoryFilters() {
-      state.historyFilter = {
-        search: '',
-        type: '',
-        category: '',
-        paymentMethod: '',
-        month: ''
-      };
+      state.historyFilter = { search: '', type: '', category: '', paymentMethod: '', month: '' };
       saveState();
       renderContent();
       showToast('Filtrlar tozalandi', 'info');
@@ -1430,141 +1374,64 @@
     function openEditTransactionModal(txId) {
       const tx = state.transactions.find((t) => t.id === txId);
       if (!tx) return;
-
       const isIncome = tx.type === 'income';
       const cats = isIncome ? state.categories.income : state.categories.expense;
       openEditModal(
         isIncome ? '✏️ Kirimni tahrirlash' : '✏️ Chiqimni tahrirlash',
         `
           <form onsubmit="submitEditTransaction(event, '${escapeHtml(tx.id)}')" class="space-y-3">
-            <!-- Type Switcher -->
             <div class="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800">
               <label class="cursor-pointer">
-                <input
-                  type="radio"
-                  name="edit-tx-type"
-                  value="expense"
-                  ${!isIncome ? 'checked' : ''}
-                  onchange="onEditTxTypeChange('expense')"
-                  class="sr-only peer"
-                />
-                <span class="py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 text-slate-600 dark:text-slate-300 peer-checked:bg-rose-600 peer-checked:text-white transition">
-                  ⬇️ Chiqim
-                </span>
+                <input type="radio" name="edit-tx-type" value="expense" ${!isIncome ? 'checked' : ''} onchange="onEditTxTypeChange('expense')" class="sr-only peer" />
+                <span class="py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 text-slate-600 dark:text-slate-300 peer-checked:bg-rose-600 peer-checked:text-white transition">⬇️ Chiqim</span>
               </label>
               <label class="cursor-pointer">
-                <input
-                  type="radio"
-                  name="edit-tx-type"
-                  value="income"
-                  ${isIncome ? 'checked' : ''}
-                  onchange="onEditTxTypeChange('income')"
-                  class="sr-only peer"
-                />
-                <span class="py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 text-slate-600 dark:text-slate-300 peer-checked:bg-emerald-600 peer-checked:text-white transition">
-                  ⬆️ Kirim
-                </span>
+                <input type="radio" name="edit-tx-type" value="income" ${isIncome ? 'checked' : ''} onchange="onEditTxTypeChange('income')" class="sr-only peer" />
+                <span class="py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1 text-slate-600 dark:text-slate-300 peer-checked:bg-emerald-600 peer-checked:text-white transition">⬆️ Kirim</span>
               </label>
             </div>
-
             <div class="grid grid-cols-3 gap-2">
               <div class="col-span-2">
                 <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Summa</label>
-                <input
-                  id="edit-tx-amount"
-                  type="text"
-                  inputmode="decimal"
-                  required
-                  value="${formatGroupedNumber(tx.amount)}"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-sm font-extrabold text-slate-900 dark:text-white"
-                />
+                <input id="edit-tx-amount" type="text" inputmode="decimal" required value="${formatGroupedNumber(tx.amount)}" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-sm font-extrabold text-slate-900 dark:text-white" />
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Valyuta</label>
-                <select
-                  id="edit-tx-currency"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
-                >
+                <select id="edit-tx-currency" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2.5 text-xs font-bold text-slate-900 dark:text-white">
                   <option value="UZS" ${tx.currency === 'UZS' ? 'selected' : ''}>UZS</option>
                   <option value="USD" ${tx.currency === 'USD' ? 'selected' : ''}>USD</option>
                 </select>
               </div>
             </div>
-
             <div>
               <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Kategoriya</label>
-              <select
-                id="edit-tx-category"
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
-              >
-                ${cats.map((c) => `
-                  <option value="${escapeHtml(c.name)}" ${tx.categoryName === c.name ? 'selected' : ''}>
-                    ${escapeHtml(c.icon)} ${escapeHtml(c.name)}
-                  </option>
-                `).join('')}
+              <select id="edit-tx-category" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white">
+                ${cats.map((c) => `<option value="${escapeHtml(c.name)}" ${tx.categoryName === c.name ? 'selected' : ''}>${escapeHtml(c.icon)} ${escapeHtml(c.name)}</option>`).join('')}
               </select>
             </div>
-
             <div>
               <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">To'lov turi</label>
-              <select
-                id="edit-tx-payment"
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
-              >
-                ${PAYMENT_METHODS.map((pm) => `
-                  <option value="${escapeHtml(pm.id)}" ${tx.paymentMethod === pm.id ? 'selected' : ''}>
-                    ${escapeHtml(pm.label)}
-                  </option>
-                `).join('')}
+              <select id="edit-tx-payment" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white">
+                ${PAYMENT_METHODS.map((pm) => `<option value="${escapeHtml(pm.id)}" ${tx.paymentMethod === pm.id ? 'selected' : ''}>${escapeHtml(pm.label)}</option>`).join('')}
               </select>
             </div>
-
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Sana</label>
-                <input
-                  id="edit-tx-date"
-                  type="date"
-                  required
-                  value="${escapeHtml(tx.date)}"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white"
-                />
+                <input id="edit-tx-date" type="date" required value="${escapeHtml(tx.date)}" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white" />
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Vaqt</label>
-                <input
-                  id="edit-tx-time"
-                  type="time"
-                  value="${escapeHtml(tx.time || '12:00')}"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white"
-                />
+                <input id="edit-tx-time" type="time" value="${escapeHtml(tx.time || '12:00')}" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white" />
               </div>
             </div>
-
             <div>
               <label class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Qisqa izoh</label>
-              <input
-                id="edit-tx-note"
-                type="text"
-                value="${escapeHtml(tx.note || '')}"
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs text-slate-900 dark:text-white"
-              />
+              <input id="edit-tx-note" type="text" value="${escapeHtml(tx.note || '')}" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs text-slate-900 dark:text-white" />
             </div>
-
             <div class="grid grid-cols-3 gap-2 pt-1">
-              <button
-                type="submit"
-                class="col-span-2 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm"
-              >
-                💾 Saqlash
-              </button>
-              <button
-                type="button"
-                onclick="requestDeleteTransaction('${escapeHtml(tx.id)}')"
-                class="py-3 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-950 dark:hover:bg-rose-900 text-rose-700 dark:text-rose-300 text-xs font-extrabold"
-              >
-                🗑 O'chirish
-              </button>
+              <button type="submit" class="col-span-2 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">💾 Saqlash</button>
+              <button type="button" onclick="requestDeleteTransaction('${escapeHtml(tx.id)}')" class="py-3 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-950 dark:hover:bg-rose-900 text-rose-700 dark:text-rose-300 text-xs font-extrabold">🗑 O'chirish</button>
             </div>
           </form>
         `
@@ -1575,26 +1442,20 @@
       const catSel = document.getElementById('edit-tx-category');
       if (!catSel) return;
       const cats = newType === 'income' ? state.categories.income : state.categories.expense;
-      catSel.innerHTML = cats.map((c) => `
-        <option value="${escapeHtml(c.name)}">${escapeHtml(c.icon)} ${escapeHtml(c.name)}</option>
-      `).join('');
+      catSel.innerHTML = cats.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.icon)} ${escapeHtml(c.name)}</option>`).join('');
     }
 
     function submitEditTransaction(event, txId) {
       event.preventDefault();
       const tx = state.transactions.find((t) => t.id === txId);
       if (!tx) return;
-
       const amount = parseAmountInput(document.getElementById('edit-tx-amount').value);
       if (amount <= 0) {
         showToast('Summa 0 dan katta bo\'lishi kerak!', 'error');
         return;
       }
-
       const selectedTypeEl = document.querySelector('input[name="edit-tx-type"]:checked');
-      if (selectedTypeEl) {
-        tx.type = selectedTypeEl.value === 'income' ? 'income' : 'expense';
-      }
+      if (selectedTypeEl) tx.type = selectedTypeEl.value === 'income' ? 'income' : 'expense';
       tx.amount = amount;
       tx.currency = document.getElementById('edit-tx-currency').value === 'USD' ? 'USD' : 'UZS';
       tx.categoryName = document.getElementById('edit-tx-category').value;
@@ -1602,7 +1463,6 @@
       tx.date = document.getElementById('edit-tx-date').value || tx.date;
       tx.time = document.getElementById('edit-tx-time').value || tx.time;
       tx.note = document.getElementById('edit-tx-note').value.trim();
-
       saveState();
       closeEditModal();
       renderContent();
@@ -1624,100 +1484,55 @@
       );
     }
 
-    // =========================================================================
-    // 5B. TAB: NOTES (QAYDLAR)
-    // =========================================================================
-    // =========================================================================
-    // 6. TAB 4: SOZLAMALAR (SETTINGS, CUSTOM CATEGORIES, BACKUP, PWA)
-    // =========================================================================
+    // SETTINGS
     function renderSettingsTab() {
       const s = state.settings;
       return `
-        <!-- Currency & USD Rate -->
         <section class="card-surface p-4 space-y-3">
           <h2 class="text-sm font-extrabold text-slate-900 dark:text-white">Asosiy valyuta va kurs</h2>
           <form onsubmit="saveCurrencySettings(event)" class="space-y-3">
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label for="set-currency" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Asosiy valyuta</label>
-                <select
-                  id="set-currency"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-extrabold text-slate-900 dark:text-white"
-                >
+                <select id="set-currency" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-extrabold text-slate-900 dark:text-white">
                   <option value="UZS" ${s.defaultCurrency === 'UZS' ? 'selected' : ''}>🇺🇿 So'm (UZS)</option>
                   <option value="USD" ${s.defaultCurrency === 'USD' ? 'selected' : ''}>🇺🇸 Dollar (USD)</option>
                 </select>
               </div>
               <div>
                 <label for="set-usd-rate" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">1 USD kursi (so'm)</label>
-                <input
-                  id="set-usd-rate"
-                  type="text"
-                  inputmode="decimal"
-                  required
-                  value="${formatGroupedNumber(s.usdRate)}"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-extrabold text-slate-900 dark:text-white"
-                />
+                <input id="set-usd-rate" type="text" inputmode="decimal" required value="${formatGroupedNumber(s.usdRate)}" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-extrabold text-slate-900 dark:text-white" />
               </div>
             </div>
-            <button
-              type="submit"
-              class="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-sm"
-            >
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-sm">
               Valyuta sozlamalarini saqlash
             </button>
           </form>
         </section>
 
-        <!-- Custom Category Management -->
         <section class="card-surface p-4 space-y-3">
           <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">Maxsus kategoriyalar</h3>
           <form onsubmit="addCustomCategory(event)" class="space-y-2.5">
             <div class="grid grid-cols-3 gap-2">
               <div>
                 <label for="new-cat-type" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Turi</label>
-                <select
-                  id="new-cat-type"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
-                >
+                <select id="new-cat-type" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-2.5 text-xs font-bold text-slate-900 dark:text-white">
                   <option value="expense">Chiqim</option>
                   <option value="income">Kirim</option>
                 </select>
               </div>
               <div>
                 <label for="new-cat-icon" class="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Belgi</label>
-                <input
-                  id="new-cat-icon"
-                  type="text"
-                  maxlength="4"
-                  value="🏷"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2.5 text-xs font-bold text-center text-slate-900 dark:text-white"
-                />
+                <input id="new-cat-icon" type="text" maxlength="4" value="🏷" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2.5 text-xs font-bold text-center text-slate-900 dark:text-white" />
               </div>
               <div class="col-span-3 sm:col-span-1">
                 <label class="hidden sm:block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">Rang</label>
-                <input
-                  id="new-cat-color"
-                  type="color"
-                  value="#0d9488"
-                  class="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1 cursor-pointer"
-                />
+                <input id="new-cat-color" type="color" value="#0d9488" class="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1 cursor-pointer" />
               </div>
             </div>
             <div class="flex gap-2">
-              <input
-                id="new-cat-name"
-                type="text"
-                required
-                placeholder="Yangi kategoriya nomi..."
-                class="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white"
-              />
-              <button
-                type="submit"
-                class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shrink-0"
-              >
-                + Qo'shish
-              </button>
+              <input id="new-cat-name" type="text" required placeholder="Yangi kategoriya nomi..." class="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white" />
+              <button type="submit" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shrink-0">+ Qo'shish</button>
             </div>
           </form>
 
@@ -1727,14 +1542,7 @@
               ${state.categories.expense.map((c) => `
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200 border border-slate-200/70 dark:border-slate-700">
                   <span>${escapeHtml(c.icon)} ${escapeHtml(c.name)}</span>
-                  ${state.categories.expense.length > 1 ? `
-                    <button
-                      type="button"
-                      onclick="deleteCategory('expense', '${escapeHtml(c.id)}')"
-                      class="text-slate-400 hover:text-rose-600 font-extrabold ml-0.5"
-                      title="O'chirish"
-                    >×</button>
-                  ` : ''}
+                  ${state.categories.expense.length > 1 ? `<button type="button" onclick="deleteCategory('expense', '${escapeHtml(c.id)}')" class="text-slate-400 hover:text-rose-600 font-extrabold ml-0.5" title="O'chirish">×</button>` : ''}
                 </span>
               `).join('')}
             </div>
@@ -1744,49 +1552,24 @@
               ${state.categories.income.map((c) => `
                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-xs font-bold text-emerald-900 dark:text-emerald-200 border border-emerald-200/70 dark:border-emerald-800/60">
                   <span>${escapeHtml(c.icon)} ${escapeHtml(c.name)}</span>
-                  ${state.categories.income.length > 1 ? `
-                    <button
-                      type="button"
-                      onclick="deleteCategory('income', '${escapeHtml(c.id)}')"
-                      class="text-emerald-600 hover:text-rose-600 font-extrabold ml-0.5"
-                      title="O'chirish"
-                    >×</button>
-                  ` : ''}
+                  ${state.categories.income.length > 1 ? `<button type="button" onclick="deleteCategory('income', '${escapeHtml(c.id)}')" class="text-emerald-600 hover:text-rose-600 font-extrabold ml-0.5" title="O'chirish">×</button>` : ''}
                 </span>
               `).join('')}
-              <button
-                type="button"
-                onclick="openAddCategoryModal('income')"
-                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-extrabold shadow-sm transition"
-              >
-                <span>+</span>
-                <span>Qo'shish</span>
+              <button type="button" onclick="openAddCategoryModal('income')" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-extrabold shadow-sm transition">
+                <span>+</span><span>Qo'shish</span>
               </button>
             </div>
           </div>
         </section>
 
-        <!-- JSON / CSV Backup & Restore -->
         <section class="card-surface p-4 space-y-2.5">
           <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">Zaxira nusxa (JSON va CSV)</h3>
           <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
             Barcha ma'lumotlar faqat telefoningiz brauzer xotirasida (<code>localStorage</code>) saqlanadi. Xavfsizlik uchun muntazam JSON yoki CSV fayl saqlab turing.
           </p>
           <div class="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onclick="exportJsonBackup()"
-              class="py-3 px-3 rounded-xl bg-slate-900 dark:bg-slate-700 hover:opacity-95 text-white text-xs font-extrabold"
-            >
-              ⬇️ JSON zaxira
-            </button>
-            <button
-              type="button"
-              onclick="exportCsvReport()"
-              class="py-3 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold"
-            >
-              📊 CSV (Excel)
-            </button>
+            <button type="button" onclick="exportJsonBackup()" class="py-3 px-3 rounded-xl bg-slate-900 dark:bg-slate-700 hover:opacity-95 text-white text-xs font-extrabold">⬇️ JSON zaxira</button>
+            <button type="button" onclick="exportCsvReport()" class="py-3 px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold">📊 CSV (Excel)</button>
           </div>
           <label class="block w-full text-center py-3 px-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-600 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer">
             ⬆️ JSON fayldan tiklash
@@ -1794,42 +1577,26 @@
           </label>
         </section>
 
-        <!-- Android Home Screen ("Bosh ekranga qo'shish") Note -->
         <section class="card-surface p-4 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">📱 Android bosh ekranga qo'shish</h3>
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200">
-              Android App
-            </span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200">Android App</span>
           </div>
-          <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Ilovani telefoningizda alohida ilova kabi ishlatish uchun:
-          </p>
+          <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">Ilovani telefoningizda alohida ilova kabi ishlatish uchun:</p>
           <ol class="text-xs text-slate-600 dark:text-slate-300 space-y-1 list-decimal list-inside leading-relaxed">
             <li>Sahifani <strong>Google Chrome</strong> brauzerida oching (eng yaxshi natija uchun <code>https://</code> yoki lokal server orqali).</li>
             <li>Yuqori o'ng burchakdagi <strong>⋮ (uch nuqta)</strong> menyusini bosing.</li>
             <li><strong>«Bosh ekranga qo'shish»</strong> (<em>Add to Home screen</em>) bandini tanlab, o'rnatishni tasdiqlang.</li>
           </ol>
-          <button
-            type="button"
-            onclick="installPwaApp()"
-            class="w-full py-2.5 px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold shadow-sm"
-          >
+          <button type="button" onclick="installPwaApp()" class="w-full py-2.5 px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold shadow-sm">
             📲 Ilovani o'rnatish so'rovini ochish
           </button>
         </section>
 
-        <!-- Clear / Reset All Data -->
         <section class="card-surface p-4 space-y-2.5 border-rose-200/80 dark:border-rose-900/60">
           <h3 class="text-sm font-extrabold text-rose-700 dark:text-rose-400">Ma'lumotlarni tozalash / Tiklash</h3>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400">
-            Barcha shaxsiy kirim, chiqim, kategoriya va sozlamalarni o'chirib, boshlang'ich holatga qaytarish.
-          </p>
-          <button
-            type="button"
-            onclick="requestResetAllData()"
-            class="w-full py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm"
-          >
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">Barcha shaxsiy kirim, chiqim, kategoriya va sozlamalarni o'chirib, boshlang'ich holatga qaytarish.</p>
+          <button type="button" onclick="requestResetAllData()" class="w-full py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">
             ⚠️ Barcha ma'lumotlarni tozalash
           </button>
         </section>
@@ -1866,62 +1633,23 @@
         `
           <form onsubmit="submitCategoryFromModal(event, '${targetType}')" class="space-y-3.5">
             <div>
-              <label for="modal-cat-name" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                ${isIncome ? 'Kirim kategoriya nomi' : 'Chiqim kategoriya nomi'}
-              </label>
-              <input
-                id="modal-cat-name"
-                type="text"
-                required
-                placeholder="${isIncome ? 'Masalan: Frilans, Dividend...' : 'Masalan: Kredit, Kutilmagan chiqim...'}"
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+              <label for="modal-cat-name" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">${isIncome ? 'Kirim kategoriya nomi' : 'Chiqim kategoriya nomi'}</label>
+              <input id="modal-cat-name" type="text" required placeholder="${isIncome ? 'Masalan: Frilans, Dividend...' : 'Masalan: Kredit, Kutilmagan chiqim...'}" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500" />
             </div>
-
             <div class="grid grid-cols-3 gap-2.5">
               <div class="col-span-2">
-                <label for="modal-cat-icon" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Belgi / Emoji
-                </label>
-                <input
-                  id="modal-cat-icon"
-                  type="text"
-                  maxlength="4"
-                  value="${defaultIcon}"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white"
-                />
+                <label for="modal-cat-icon" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Belgi / Emoji</label>
+                <input id="modal-cat-icon" type="text" maxlength="4" value="${defaultIcon}" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white" />
               </div>
               <div>
-                <label for="modal-cat-color" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Rang
-                </label>
-                <input
-                  id="modal-cat-color"
-                  type="color"
-                  value="${defaultColor}"
-                  class="w-full h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1 cursor-pointer"
-                />
+                <label for="modal-cat-color" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Rang</label>
+                <input id="modal-cat-color" type="color" value="${defaultColor}" class="w-full h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1 cursor-pointer" />
               </div>
             </div>
-
             <div class="flex flex-wrap gap-1.5">
-              ${presetIcons.map((ico) => `
-                <button
-                  type="button"
-                  onclick="selectModalCategoryIcon('${escapeHtml(ico)}')"
-                  class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 border border-slate-200 dark:border-slate-700 text-sm flex items-center justify-center transition"
-                >
-                  ${escapeHtml(ico)}
-                </button>
-              `).join('')}
+              ${presetIcons.map((ico) => `<button type="button" onclick="selectModalCategoryIcon('${escapeHtml(ico)}')" class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 border border-slate-200 dark:border-slate-700 text-sm flex items-center justify-center transition">${escapeHtml(ico)}</button>`).join('')}
             </div>
-
-            <button
-              type="submit"
-              class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm"
-            >
-              ✅ Kategoriyani saqlash
-            </button>
+            <button type="submit" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">✅ Kategoriyani saqlash</button>
           </form>
         `
       );
@@ -1939,19 +1667,12 @@
       const color = document.getElementById('modal-cat-color')?.value || (targetType === 'income' ? '#059669' : '#0d9488');
       const name = (document.getElementById('modal-cat-name')?.value || '').trim();
       if (!name) return;
-
       const list = state.categories[targetType];
       if (list.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
         showToast('Bunday kategoriya allaqachon mavjud!', 'error');
         return;
       }
-
-      list.push({
-        id: `cat_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        name,
-        icon,
-        color
-      });
+      list.push({ id: `cat_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, name, icon, color });
       state.formDraft.type = targetType;
       state.formDraft.categoryName = name;
       saveState();
@@ -1967,19 +1688,12 @@
       const color = document.getElementById('new-cat-color').value || '#0d9488';
       const name = document.getElementById('new-cat-name').value.trim();
       if (!name) return;
-
       const list = state.categories[type];
       if (list.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
         showToast('Bunday kategoriya allaqachon mavjud!', 'error');
         return;
       }
-
-      list.push({
-        id: `cat_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        name,
-        icon,
-        color
-      });
+      list.push({ id: `cat_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, name, icon, color });
       state.formDraft.type = type;
       state.formDraft.categoryName = name;
       saveState();
@@ -2002,11 +1716,7 @@
     }
 
     function exportJsonBackup() {
-      const payload = {
-        exportedAt: new Date().toISOString(),
-        app: 'shaxsiy_hisob_android',
-        data: state
-      };
+      const payload = { exportedAt: new Date().toISOString(), app: 'shaxsiy_hisob_android', data: state };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -2020,20 +1730,9 @@
     function exportCsvReport() {
       const rows = [['Sana', 'Vaqt', 'Turi', 'Kategoriya', 'Summa', 'Valyuta', 'To\'lov turi', 'Izoh']];
       state.transactions.forEach((tx) => {
-        rows.push([
-          tx.date,
-          tx.time || '',
-          tx.type === 'income' ? 'Kirim' : 'Chiqim',
-          tx.categoryName,
-          tx.amount,
-          tx.currency || 'UZS',
-          tx.paymentMethod,
-          tx.note || ''
-        ]);
+        rows.push([tx.date, tx.time || '', tx.type === 'income' ? 'Kirim' : 'Chiqim', tx.categoryName, tx.amount, tx.currency || 'UZS', tx.paymentMethod, tx.note || '']);
       });
-      const csvStr = rows
-        .map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
-        .join('\n');
+      const csvStr = rows.map((r) => r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
       const blob = new Blob(['\uFEFF' + csvStr], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -2051,9 +1750,7 @@
       reader.onload = (e) => {
         try {
           const parsed = JSON.parse(e.target.result);
-          const candidate = parsed && parsed.data && Array.isArray(parsed.data.transactions)
-            ? parsed.data
-            : parsed;
+          const candidate = parsed && parsed.data && Array.isArray(parsed.data.transactions) ? parsed.data : parsed;
           if (!candidate || !Array.isArray(candidate.transactions)) {
             showToast('Noto\'g\'ri JSON zaxira fayli!', 'error');
             return;
@@ -2063,15 +1760,11 @@
             ...defaults,
             ...candidate,
             calendarMonth: /^\d{4}-\d{2}$/.test(candidate.calendarMonth || '') ? candidate.calendarMonth : defaults.calendarMonth,
-            selectedCalendarDate: /^\d{4}-\d{2}-\d{2}$/.test(candidate.selectedCalendarDate || '') ? candidate.selectedCalendarDate : defaults.selectedCalendarDate,
+            calendarSelectedDate: /^\d{4}-\d{2}-\d{2}$/.test(candidate.calendarSelectedDate || '') ? candidate.calendarSelectedDate : defaults.calendarSelectedDate,
             settings: { ...defaults.settings, ...(candidate.settings || {}) },
             categories: {
-              expense: Array.isArray(candidate.categories?.expense) && candidate.categories.expense.length
-                ? candidate.categories.expense
-                : defaults.categories.expense,
-              income: Array.isArray(candidate.categories?.income) && candidate.categories.income.length
-                ? candidate.categories.income
-                : defaults.categories.income
+              expense: Array.isArray(candidate.categories?.expense) && candidate.categories.expense.length ? candidate.categories.expense : defaults.categories.expense,
+              income: Array.isArray(candidate.categories?.income) && candidate.categories.income.length ? candidate.categories.income : defaults.categories.income
             },
             notesFilter: { ...defaults.notesFilter, ...(candidate.notesFilter || {}) },
             notes: Array.isArray(candidate.notes) ? candidate.notes : defaults.notes,
@@ -2094,7 +1787,7 @@
         'Barcha ma\'lumotlarni tozalash',
         'Rostdan ham barcha yozuvlar, qaydlar, rejalar va kategoriyalarni o\'chirib, boshlang\'ich holatga qaytarmoqchimisiz?',
         () => {
-          localStorage.removeItem(STORAGE_KEY);
+          safeStorageRemove(STORAGE_KEY);
           state = createInitialState();
           saveState();
           applyTheme();
@@ -2105,9 +1798,7 @@
       );
     }
 
-    // =========================================================================
-    // 7. TAB 5: KALENDAR (CALENDAR & DAILY SCHEDULE)
-    // =========================================================================
+    // CALENDAR
     function shiftCalendarMonth(delta) {
       const base = /^\d{4}-\d{2}$/.test(state.calendarMonth) ? state.calendarMonth : getCurrentMonthStr();
       const [yStr, mStr] = base.split('-');
@@ -2152,40 +1843,19 @@
           <form onsubmit="submitNewCalendarEvent(event, '${escapeHtml(targetDate)}')" class="space-y-3">
             <div>
               <label for="ev-title-input" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Reja yoki eslatma nomi</label>
-              <input
-                id="ev-title-input"
-                type="text"
-                required
-                placeholder="Masalan: Kredit to'lovi, uchrashuv..."
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+              <input id="ev-title-input" type="text" required placeholder="Masalan: Kredit to'lovi, uchrashuv..." class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500" />
             </div>
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label for="ev-time-input" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Vaqt</label>
-                <input
-                  id="ev-time-input"
-                  type="time"
-                  value="10:00"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white"
-                />
+                <input id="ev-time-input" type="time" value="10:00" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-900 dark:text-white" />
               </div>
               <div>
                 <label for="ev-note-input" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Summa / Izoh</label>
-                <input
-                  id="ev-note-input"
-                  type="text"
-                  placeholder="Masalan: 500 000 so'm"
-                  class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white"
-                />
+                <input id="ev-note-input" type="text" placeholder="Masalan: 500 000 so'm" class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white" />
               </div>
             </div>
-            <button
-              type="submit"
-              class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm"
-            >
-              ✅ Rejani saqlash
-            </button>
+            <button type="submit" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">✅ Rejani saqlash</button>
           </form>
         `
       );
@@ -2197,7 +1867,6 @@
       if (!title) return;
       const time = document.getElementById('ev-time-input')?.value || '';
       const amountNote = (document.getElementById('ev-note-input')?.value || '').trim();
-
       state.calendarEvents.unshift({
         id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         date: dateStr,
@@ -2236,7 +1905,7 @@
       const selectedDate = state.calendarSelectedDate || todayStr;
 
       const firstDay = new Date(year, monthIdx, 1);
-      const startWeekday = (firstDay.getDay() + 6) % 7; // Monday = 0 ... Sunday = 6
+      const startWeekday = (firstDay.getDay() + 6) % 7;
       const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
 
       const dayStats = {};
@@ -2300,37 +1969,15 @@
         <section class="card-surface p-4 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5">
-              <button
-                type="button"
-                onclick="shiftCalendarMonth(-1)"
-                class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-extrabold text-sm flex items-center justify-center"
-                title="Oldingi oy"
-              >‹</button>
-              <h2 class="text-sm font-extrabold text-slate-900 dark:text-white px-1 min-w-[116px] text-center">
-                ${escapeHtml(formatMonthLabel(ym))}
-              </h2>
-              <button
-                type="button"
-                onclick="shiftCalendarMonth(1)"
-                class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-extrabold text-sm flex items-center justify-center"
-                title="Keyingi oy"
-              >›</button>
+              <button type="button" onclick="shiftCalendarMonth(-1)" class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-extrabold text-sm flex items-center justify-center" title="Oldingi oy">‹</button>
+              <h2 class="text-sm font-extrabold text-slate-900 dark:text-white px-1 min-w-[116px] text-center">${escapeHtml(formatMonthLabel(ym))}</h2>
+              <button type="button" onclick="shiftCalendarMonth(1)" class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-extrabold text-sm flex items-center justify-center" title="Keyingi oy">›</button>
             </div>
-            <button
-              type="button"
-              onclick="jumpCalendarToday()"
-              class="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-extrabold"
-            >
-              Bugun
-            </button>
+            <button type="button" onclick="jumpCalendarToday()" class="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-extrabold">Bugun</button>
           </div>
 
           <div class="grid grid-cols-7 gap-1 text-center">
-            ${weekLabels.map((w, idx) => `
-              <div class="text-[11px] font-extrabold py-1 ${idx >= 5 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}">
-                ${w}
-              </div>
-            `).join('')}
+            ${weekLabels.map((w, idx) => `<div class="text-[11px] font-extrabold py-1 ${idx >= 5 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}">${w}</div>`).join('')}
             ${cells.join('')}
           </div>
 
@@ -2341,48 +1988,13 @@
           </div>
         </section>
 
-        <!-- Selected Date Summary & Actions -->
         <section class="card-surface p-4 space-y-3">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <h2 class="text-sm font-extrabold text-slate-900 dark:text-white">${escapeHtml(formatMonthLabel(ym))}</h2>
-              <p class="text-[11px] text-slate-500 dark:text-slate-400">
-                <span class="inline-flex items-center gap-1 mr-2"><span class="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>Eslatma/Reja</span>
-                <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>Kirim/Chiqim</span>
-              </p>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <button
-                type="button"
-                onclick="shiftCalendarMonth(-1)"
-                class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-extrabold text-sm flex items-center justify-center"
-                title="Oldingi oy"
-              >‹</button>
-              <button
-                type="button"
-                onclick="jumpCalendarToday()"
-                class="px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-extrabold"
-              >
-                Bugun
-              </button>
-              <button
-                type="button"
-                onclick="shiftCalendarMonth(1)"
-                class="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-extrabold text-sm flex items-center justify-center"
-                title="Keyingi oy"
-              >›</button>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-7 gap-1 text-center">
               <h3 class="text-sm font-extrabold text-slate-900 dark:text-white">📅 ${escapeHtml(selectedDate)}</h3>
               <p class="text-[11px] text-slate-500 dark:text-slate-400">Tanlangan kun bo'yicha hisob va rejalar</p>
             </div>
-            <button
-              type="button"
-              onclick="openAddTransactionForDate('${escapeHtml(selectedDate)}')"
-              class="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-extrabold shadow-sm shrink-0"
-            >
+            <button type="button" onclick="openAddTransactionForDate('${escapeHtml(selectedDate)}')" class="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-extrabold shadow-sm shrink-0">
               + Tranzaksiya
             </button>
           </div>
@@ -2402,71 +2014,40 @@
             </div>
           </div>
 
-          <!-- Planned Events / Reminders -->
           <div class="space-y-2 pt-1">
             <div class="flex items-center justify-between">
               <h4 class="text-xs font-extrabold text-slate-800 dark:text-slate-200">Rejalar va eslatmalar (${dayEvents.length})</h4>
-              <button
-                type="button"
-                onclick="openAddCalendarEventModal('${escapeHtml(selectedDate)}')"
-                class="px-2.5 py-1 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-extrabold"
-              >
-                + Reja qo'shish
-              </button>
+              <button type="button" onclick="openAddCalendarEventModal('${escapeHtml(selectedDate)}')" class="px-2.5 py-1 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-extrabold">+ Reja qo'shish</button>
             </div>
-
-            ${dayEvents.length === 0 ? `
-              <p class="text-[11px] text-slate-400 py-2">Ushbu kunga reja yoki eslatma belgilanmagan.</p>
-            ` : `
+            ${dayEvents.length === 0 ? `<p class="text-[11px] text-slate-400 py-2">Ushbu kunga reja yoki eslatma belgilanmagan.</p>` : `
               <div class="space-y-1.5">
                 ${dayEvents.map((ev) => `
                   <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
                     <label class="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        ${ev.completed ? 'checked' : ''}
-                        onchange="toggleCalendarEventDone('${escapeHtml(ev.id)}')"
-                        class="w-4 h-4 rounded accent-emerald-600 shrink-0"
-                      />
+                      <input type="checkbox" ${ev.completed ? 'checked' : ''} onchange="toggleCalendarEventDone('${escapeHtml(ev.id)}')" class="w-4 h-4 rounded accent-emerald-600 shrink-0" />
                       <div class="min-w-0">
-                        <p class="text-xs font-bold truncate ${ev.completed ? 'line-through text-slate-400' : 'text-slate-900 dark:text-white'}">
-                          ${escapeHtml(ev.title)}
-                        </p>
-                        <p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                          ${ev.time ? `🕒 ${escapeHtml(ev.time)}` : 'Kun davomida'}${ev.amountNote ? ` • ${escapeHtml(ev.amountNote)}` : ''}
-                        </p>
+                        <p class="text-xs font-bold truncate ${ev.completed ? 'line-through text-slate-400' : 'text-slate-900 dark:text-white'}">${escapeHtml(ev.title)}</p>
+                        <p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${ev.time ? `🕒 ${escapeHtml(ev.time)}` : 'Kun davomida'}${ev.amountNote ? ` • ${escapeHtml(ev.amountNote)}` : ''}</p>
                       </div>
                     </label>
-                    <button
-                      type="button"
-                      onclick="deleteCalendarEvent('${escapeHtml(ev.id)}')"
-                      class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 font-bold text-xs shrink-0"
-                      title="O'chirish"
-                    >✕</button>
+                    <button type="button" onclick="deleteCalendarEvent('${escapeHtml(ev.id)}')" class="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-600 font-bold text-xs shrink-0" title="O'chirish">✕</button>
                   </div>
                 `).join('')}
               </div>
             `}
           </div>
 
-          <!-- Daily Transactions -->
           <div class="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800">
             <h4 class="text-xs font-extrabold text-slate-800 dark:text-slate-200">Kunlik tranzaksiyalar (${dayTx.length})</h4>
-            ${dayTx.length === 0 ? `
-              <p class="text-[11px] text-slate-400 py-2">Ushbu kunda kirim yoki chiqim qayd etilmagan.</p>
-            ` : `
-              <div class="space-y-2">
-                ${dayTx.map((tx) => renderTransactionRowHtml(tx)).join('')}
-              </div>
+            ${dayTx.length === 0 ? `<p class="text-[11px] text-slate-400 py-2">Ushbu kunda kirim yoki chiqim qayd etilmagan.</p>` : `
+              <div class="space-y-2">${dayTx.map((tx) => renderTransactionRowHtml(tx)).join('')}</div>
             `}
           </div>
         </section>
       `;
     }
 
-    // =========================================================================
-    // 8. TAB 6: NOTES (QAYDLAR)
-    // =========================================================================
+    // NOTES
     const NOTE_COLORS = {
       emerald: { label: 'Yashil', bg: 'bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-200/80 dark:border-emerald-800/60', dot: '#10b981' },
       amber: { label: 'Sariq', bg: 'bg-amber-50/80 dark:bg-amber-950/40 border-amber-200/80 dark:border-amber-800/60', dot: '#f59e0b' },
@@ -2500,47 +2081,14 @@
               <h2 class="text-sm font-extrabold text-slate-900 dark:text-white">Notes (Shaxsiy qaydlar)</h2>
               <p class="text-[11px] text-slate-500 dark:text-slate-400">Eslatmalar, ro'yxatlar va moliyaviy rejalar</p>
             </div>
-            <button
-              type="button"
-              onclick="openNoteEditorModal(null)"
-              class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm shrink-0"
-            >
-              + Yangi qayd
-            </button>
+            <button type="button" onclick="openNoteEditorModal(null)" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm shrink-0">+ Yangi qayd</button>
           </div>
 
-          <input
-            id="notes-search-input"
-            type="search"
-            value="${escapeHtml(nf.search || '')}"
-            oninput="onNotesSearchInput(this.value)"
-            placeholder="Qayd sarlavhasi yoki matnidan qidirish..."
-            class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          />
+          <input id="notes-search-input" type="search" value="${escapeHtml(nf.search || '')}" oninput="onNotesSearchInput(this.value)" placeholder="Qayd sarlavhasi yoki matnidan qidirish..." class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500" />
 
           <div class="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onclick="setNotesPinnedFilter(false)"
-              class="py-2 px-3 rounded-xl text-xs font-extrabold border transition ${
-                !nf.onlyPinned
-                  ? 'bg-emerald-700 text-white border-emerald-700'
-                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-              }"
-            >
-              Barchasi (${state.notes.length})
-            </button>
-            <button
-              type="button"
-              onclick="setNotesPinnedFilter(true)"
-              class="py-2 px-3 rounded-xl text-xs font-extrabold border transition ${
-                nf.onlyPinned
-                  ? 'bg-emerald-700 text-white border-emerald-700'
-                  : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-              }"
-            >
-              📌 Qadalgan (${state.notes.filter((n) => n.pinned).length})
-            </button>
+            <button type="button" onclick="setNotesPinnedFilter(false)" class="py-2 px-3 rounded-xl text-xs font-extrabold border transition ${!nf.onlyPinned ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'}">Barchasi (${state.notes.length})</button>
+            <button type="button" onclick="setNotesPinnedFilter(true)" class="py-2 px-3 rounded-xl text-xs font-extrabold border transition ${nf.onlyPinned ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'}">📌 Qadalgan (${state.notes.filter((n) => n.pinned).length})</button>
           </div>
         </section>
 
@@ -2548,59 +2096,22 @@
           ${filteredNotes.length === 0 ? `
             <div class="card-surface p-8 text-center space-y-2">
               <p class="text-xs font-semibold text-slate-500 dark:text-slate-400">Hozircha qaydlar topilmadi.</p>
-              <button
-                type="button"
-                onclick="openNoteEditorModal(null)"
-                class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold"
-              >
-                + Birinchi qaydni yozish
-              </button>
+              <button type="button" onclick="openNoteEditorModal(null)" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">+ Birinchi qaydni yozish</button>
             </div>
           ` : filteredNotes.map((note) => {
             const themeObj = NOTE_COLORS[note.color] || NOTE_COLORS.slate;
             return `
               <article class="rounded-2xl border p-3.5 space-y-2 shadow-sm transition ${themeObj.bg}">
                 <div class="flex items-start justify-between gap-2">
-                  <h3
-                    onclick="openNoteEditorModal('${escapeHtml(note.id)}')"
-                    class="text-xs font-extrabold text-slate-900 dark:text-white cursor-pointer hover:underline flex-1"
-                  >
-                    ${note.pinned ? '📌 ' : ''}${escapeHtml(note.title || 'Sarlavhasiz qayd')}
-                  </h3>
+                  <h3 onclick="openNoteEditorModal('${escapeHtml(note.id)}')" class="text-xs font-extrabold text-slate-900 dark:text-white cursor-pointer hover:underline flex-1">${note.pinned ? '📌 ' : ''}${escapeHtml(note.title || 'Sarlavhasiz qayd')}</h3>
                   <div class="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onclick="toggleNotePin('${escapeHtml(note.id)}')"
-                      class="w-7 h-7 rounded-lg bg-white/80 dark:bg-slate-900/60 text-xs flex items-center justify-center"
-                      title="${note.pinned ? 'Qadashni olish' : 'Yuqoriga qadash'}"
-                    >
-                      ${note.pinned ? '📌' : '📍'}
-                    </button>
-                    <button
-                      type="button"
-                      onclick="openNoteEditorModal('${escapeHtml(note.id)}')"
-                      class="w-7 h-7 rounded-lg bg-white/80 dark:bg-slate-900/60 text-xs flex items-center justify-center"
-                      title="Tahrirlash"
-                    >
-                      ✏️
-                    </button>
-                    <button
-                      type="button"
-                      onclick="requestDeleteNote('${escapeHtml(note.id)}')"
-                      class="w-7 h-7 rounded-lg bg-white/80 dark:bg-slate-900/60 text-xs text-rose-600 flex items-center justify-center"
-                      title="O'chirish"
-                    >
-                      🗑
-                    </button>
+                    <button type="button" onclick="toggleNotePin('${escapeHtml(note.id)}')" class="w-7 h-7 rounded-lg bg-white/80 dark:bg-slate-900/60 text-xs flex items-center justify-center" title="${note.pinned ? 'Qadashni olish' : 'Yuqoriga qadash'}">${note.pinned ? '📌' : '📍'}</button>
+                    <button type="button" onclick="openNoteEditorModal('${escapeHtml(note.id)}')" class="w-7 h-7 rounded-lg bg-white/80 dark:bg-slate-900/60 text-xs flex items-center justify-center" title="Tahrirlash">✏️</button>
+                    <button type="button" onclick="requestDeleteNote('${escapeHtml(note.id)}')" class="w-7 h-7 rounded-lg bg-white/80 dark:bg-slate-900/60 text-xs text-rose-600 flex items-center justify-center" title="O'chirish">🗑</button>
                   </div>
                 </div>
-                <p
-                  onclick="openNoteEditorModal('${escapeHtml(note.id)}')"
-                  class="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed cursor-pointer"
-                >${escapeHtml(note.content || '')}</p>
-                <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                  🕒 ${escapeHtml(note.updatedAt || '')}
-                </p>
+                <p onclick="openNoteEditorModal('${escapeHtml(note.id)}')" class="text-xs text-slate-700 dark:text-slate-300 whitespace-pre-line leading-relaxed cursor-pointer">${escapeHtml(note.content || '')}</p>
+                <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">🕒 ${escapeHtml(note.updatedAt || '')}</p>
               </article>
             `;
           }).join('')}
@@ -2646,64 +2157,27 @@
           <form onsubmit="submitNoteForm(event, '${existing ? escapeHtml(existing.id) : ''}')" class="space-y-3">
             <div>
               <label for="note-title-input" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Sarlavha</label>
-              <input
-                id="note-title-input"
-                type="text"
-                required
-                value="${escapeHtml(existing?.title || '')}"
-                placeholder="Masalan: Bozorlik ro'yxati..."
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-extrabold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+              <input id="note-title-input" type="text" required value="${escapeHtml(existing?.title || '')}" placeholder="Masalan: Bozorlik ro'yxati..." class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-extrabold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500" />
             </div>
-
             <div>
               <label for="note-content-input" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Matn</label>
-              <textarea
-                id="note-content-input"
-                rows="5"
-                required
-                placeholder="Qayd matnini kiriting..."
-                class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >${escapeHtml(existing?.content || '')}</textarea>
+              <textarea id="note-content-input" rows="5" required placeholder="Qayd matnini kiriting..." class="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2.5 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">${escapeHtml(existing?.content || '')}</textarea>
             </div>
-
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5">
                 ${Object.entries(NOTE_COLORS).map(([key, meta]) => `
                   <label class="cursor-pointer">
-                    <input
-                      type="radio"
-                      name="note-color-radio"
-                      value="${key}"
-                      ${curColor === key ? 'checked' : ''}
-                      class="sr-only peer"
-                    />
-                    <span
-                      class="w-7 h-7 rounded-full inline-block border-2 border-white dark:border-slate-800 peer-checked:ring-2 peer-checked:ring-slate-900 dark:peer-checked:ring-white"
-                      style="background-color: ${meta.dot};"
-                      title="${meta.label}"
-                    ></span>
+                    <input type="radio" name="note-color-radio" value="${key}" ${curColor === key ? 'checked' : ''} class="sr-only peer" />
+                    <span class="w-7 h-7 rounded-full inline-block border-2 border-white dark:border-slate-800 peer-checked:ring-2 peer-checked:ring-slate-900 dark:peer-checked:ring-white" style="background-color: ${meta.dot};" title="${meta.label}"></span>
                   </label>
                 `).join('')}
               </div>
-
               <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
-                <input
-                  id="note-pin-checkbox"
-                  type="checkbox"
-                  ${existing?.pinned ? 'checked' : ''}
-                  class="w-4 h-4 rounded accent-emerald-600"
-                />
+                <input id="note-pin-checkbox" type="checkbox" ${existing?.pinned ? 'checked' : ''} class="w-4 h-4 rounded accent-emerald-600" />
                 <span>📌 Qadash</span>
               </label>
             </div>
-
-            <button
-              type="submit"
-              class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm"
-            >
-              ✅ Qaydni saqlash
-            </button>
+            <button type="submit" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">✅ Qaydni saqlash</button>
           </form>
         `
       );
@@ -2714,7 +2188,6 @@
       const title = (document.getElementById('note-title-input')?.value || '').trim();
       const content = (document.getElementById('note-content-input')?.value || '').trim();
       if (!title || !content) return;
-
       const selectedColorEl = document.querySelector('input[name="note-color-radio"]:checked');
       const color = selectedColorEl ? selectedColorEl.value : 'emerald';
       const pinned = Boolean(document.getElementById('note-pin-checkbox')?.checked);
@@ -2739,7 +2212,6 @@
           updatedAt: stamp
         });
       }
-
       saveState();
       closeEditModal();
       renderContent();
@@ -2760,9 +2232,7 @@
       );
     }
 
-    // =========================================================================
-    // 9. TAB 7: KALKULYATOR (CALCULATOR + CURRENCY CONVERTER)
-    // =========================================================================
+    // CALCULATOR
     function evaluateCalcExpression(rawExpr) {
       const sanitized = String(rawExpr || '')
         .replace(/×/g, '*')
@@ -2770,13 +2240,10 @@
         .replace(/−/g, '-')
         .replace(/\s+/g, '');
       if (!sanitized || !/^[0-9+\-*/.%()]+$/.test(sanitized)) return null;
-
-      // Convert trailing percentage like "200+15%" -> "200+(200*15/100)" or standalone "50%" -> "(50/100)"
       let normalized = sanitized.replace(/(\d+(?:\.\d+)?)([+\-])(\d+(?:\.\d+)?)%/g, '($1$2($1*$3/100))');
       normalized = normalized.replace(/(\d+(?:\.\d+)?)%/g, '($1/100)');
       normalized = normalized.replace(/[+\-*/.]+$/, '');
       if (!normalized) return null;
-
       try {
         const fn = new Function(`return (${normalized});`);
         const val = fn();
@@ -2823,12 +2290,7 @@
         }
         const formatted = formatGroupedNumber(result);
         if (cs.expr && cs.expr !== String(result)) {
-          cs.history.unshift({
-            id: `calc_${Date.now()}`,
-            expr: cs.expr,
-            result,
-            formatted
-          });
+          cs.history.unshift({ id: `calc_${Date.now()}`, expr: cs.expr, result, formatted });
           cs.history = cs.history.slice(0, 10);
         }
         cs.expr = String(result);
@@ -2840,13 +2302,9 @@
       }
 
       if (ops.includes(token)) {
-        if (!cs.expr) {
-          cs.expr = '0' + token;
-        } else if (ops.includes(cs.expr.slice(-1))) {
-          cs.expr = cs.expr.slice(0, -1) + token;
-        } else {
-          cs.expr += token;
-        }
+        if (!cs.expr) cs.expr = '0' + token;
+        else if (ops.includes(cs.expr.slice(-1))) cs.expr = cs.expr.slice(0, -1) + token;
+        else cs.expr += token;
         cs.justEvaluated = false;
         saveState();
         renderContent();
@@ -2856,14 +2314,12 @@
       if (cs.justEvaluated && !ops.includes(token) && token !== '%') {
         cs.expr = token === '.' ? '0.' : (token === '000' ? '0' : token);
         cs.justEvaluated = false;
+      } else if (token === '000' && (!cs.expr || ops.includes(cs.expr.slice(-1)))) {
+        cs.expr += '0';
+      } else if (token === '.' && (!cs.expr || ops.includes(cs.expr.slice(-1)))) {
+        cs.expr += '0.';
       } else {
-        if (token === '000' && (!cs.expr || ops.includes(cs.expr.slice(-1)))) {
-          cs.expr += '0';
-        } else if (token === '.' && (!cs.expr || ops.includes(cs.expr.slice(-1)))) {
-          cs.expr += '0.';
-        } else {
-          cs.expr += token;
-        }
+        cs.expr += token;
       }
 
       const liveVal = evaluateCalcExpression(cs.expr);
@@ -2911,22 +2367,18 @@
         { label: '⌫', val: 'BACK', cls: 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300' },
         { label: '%', val: '%', cls: 'bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white' },
         { label: '÷', val: '÷', cls: 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300' },
-
         { label: '7', val: '7', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '8', val: '8', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '9', val: '9', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '×', val: '×', cls: 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300' },
-
         { label: '4', val: '4', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '5', val: '5', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '6', val: '6', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '−', val: '-', cls: 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300' },
-
         { label: '1', val: '1', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '2', val: '2', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '3', val: '3', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '+', val: '+', cls: 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300' },
-
         { label: '0', val: '0', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '000', val: '000', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
         { label: '.', val: '.', cls: 'bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-white' },
@@ -2940,17 +2392,11 @@
             <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400">1$ = ${formatGroupedNumber(rate)} so'm</span>
           </div>
 
-          <!-- Display Screen -->
           <div class="p-3.5 rounded-2xl bg-slate-900 dark:bg-slate-950 text-white space-y-1 text-right border border-slate-800">
-            <p class="text-xs text-slate-400 min-h-[18px] truncate font-mono">
-              ${escapeHtml(cs.expr || '0')}
-            </p>
-            <p class="text-2xl font-extrabold tracking-tight truncate">
-              ${escapeHtml(cs.display || '0')}
-            </p>
+            <p class="text-xs text-slate-400 min-h-[18px] truncate font-mono">${escapeHtml(cs.expr || '0')}</p>
+            <p class="text-2xl font-extrabold tracking-tight truncate">${escapeHtml(cs.display || '0')}</p>
           </div>
 
-          <!-- Quick UZS <-> USD Converter Strip -->
           <div class="grid grid-cols-2 gap-2 text-xs">
             <div class="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/70 dark:border-emerald-800/60">
               <span class="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 block">UZS → USD</span>
@@ -2962,35 +2408,13 @@
             </div>
           </div>
 
-          <!-- Keypad Grid -->
           <div class="grid grid-cols-4 gap-2">
-            ${keys.map((k) => `
-              <button
-                type="button"
-                onclick="calcInput('${k.val}')"
-                class="h-12 rounded-2xl text-base font-extrabold border border-slate-200/60 dark:border-slate-700/60 active:scale-95 transition ${k.cls}"
-              >
-                ${k.label}
-              </button>
-            `).join('')}
+            ${keys.map((k) => `<button type="button" onclick="calcInput('${k.val}')" class="h-12 rounded-2xl text-base font-extrabold border border-slate-200/60 dark:border-slate-700/60 active:scale-95 transition ${k.cls}">${k.label}</button>`).join('')}
           </div>
 
-          <!-- Send Result Directly to Transaction -->
           <div class="grid grid-cols-2 gap-2 pt-1">
-            <button
-              type="button"
-              onclick="sendCalcToTransaction('expense', '${escapeHtml(state.settings.defaultCurrency)}')"
-              class="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm"
-            >
-              ⬇️ Chiqimga o'tkazish
-            </button>
-            <button
-              type="button"
-              onclick="sendCalcToTransaction('income', '${escapeHtml(state.settings.defaultCurrency)}')"
-              class="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm"
-            >
-              ⬆️ Kirimga o'tkazish
-            </button>
+            <button type="button" onclick="sendCalcToTransaction('expense', '${escapeHtml(state.settings.defaultCurrency)}')" class="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">⬇️ Chiqimga o'tkazish</button>
+            <button type="button" onclick="sendCalcToTransaction('income', '${escapeHtml(state.settings.defaultCurrency)}')" class="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">⬆️ Kirimga o'tkazish</button>
           </div>
         </section>
 
@@ -2998,19 +2422,11 @@
           <section class="card-surface p-4 space-y-2">
             <div class="flex items-center justify-between">
               <h3 class="text-xs font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Oxirgi hisob-kitoblar</h3>
-              <button
-                type="button"
-                onclick="state.calcState.history = []; saveState(); renderContent();"
-                class="text-[11px] font-bold text-rose-600 hover:underline"
-              >Tozalash</button>
+              <button type="button" onclick="state.calcState.history = []; saveState(); renderContent();" class="text-[11px] font-bold text-rose-600 hover:underline">Tozalash</button>
             </div>
             <div class="space-y-1.5">
               ${cs.history.map((h) => `
-                <button
-                  type="button"
-                  onclick="reuseCalcHistory(${Number(h.result) || 0})"
-                  class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700 flex items-center justify-between text-xs"
-                >
+                <button type="button" onclick="reuseCalcHistory(${Number(h.result) || 0})" class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700 flex items-center justify-between text-xs">
                   <span class="text-slate-500 dark:text-slate-400 font-mono truncate pr-2">${escapeHtml(h.expr)}</span>
                   <strong class="text-slate-900 dark:text-white shrink-0">= ${escapeHtml(h.formatted)}</strong>
                 </button>
@@ -3021,9 +2437,7 @@
       `;
     }
 
-    // =========================================================================
-    // 10. NAVIGATION & INITIALIZATION
-    // =========================================================================
+    // NAVIGATION & INIT
     const NAV_ITEMS = [
       { id: 'dashboard', label: 'Asosiy', icon: '🏠' },
       { id: 'add', label: 'Qo\'shish', icon: '➕' },
@@ -3070,28 +2484,14 @@
       const container = document.getElementById('main-content');
       if (!container) return;
       switch (state.activeTab) {
-        case 'add':
-          container.innerHTML = renderAddTab();
-          break;
-        case 'history':
-          container.innerHTML = renderHistoryTab();
-          break;
-        case 'calendar':
-          container.innerHTML = renderCalendarTab();
-          break;
-        case 'notes':
-          container.innerHTML = renderNotesTab();
-          break;
-        case 'calculator':
-          container.innerHTML = renderCalculatorTab();
-          break;
-        case 'settings':
-          container.innerHTML = renderSettingsTab();
-          break;
+        case 'add': container.innerHTML = renderAddTab(); break;
+        case 'history': container.innerHTML = renderHistoryTab(); break;
+        case 'calendar': container.innerHTML = renderCalendarTab(); break;
+        case 'notes': container.innerHTML = renderNotesTab(); break;
+        case 'calculator': container.innerHTML = renderCalculatorTab(); break;
+        case 'settings': container.innerHTML = renderSettingsTab(); break;
         case 'dashboard':
-        default:
-          container.innerHTML = renderDashboardTab();
-          break;
+        default: container.innerHTML = renderDashboardTab(); break;
       }
     }
 
@@ -3102,6 +2502,7 @@
 
     function initPwa() {
       try {
+        if (window.location.protocol === 'file:') return;
         const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#047857"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-size="260">👛</text></svg>`;
         const iconUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(iconSvg);
         const appleLink = document.getElementById('apple-touch-icon-link');
@@ -3114,14 +2515,7 @@
           display: 'standalone',
           background_color: '#f8fafc',
           theme_color: '#047857',
-          icons: [
-            {
-              src: iconUrl,
-              sizes: '512x512',
-              type: 'image/svg+xml',
-              purpose: 'any maskable'
-            }
-          ]
+          icons: [{ src: iconUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' }]
         };
         const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
         const manifestLink = document.getElementById('pwa-manifest-link');
@@ -3151,10 +2545,24 @@
       showToast('Chrome menyusidan (⋮) "Bosh ekranga qo\'shish" ni tanlang', 'info');
     }
 
+    window.addEventListener('error', (event) => {
+      const container = document.getElementById('main-content');
+      if (container && !container.innerHTML.trim()) {
+        container.innerHTML = `<div class="card-surface p-4 text-xs text-rose-700 font-bold">Xatolik: ${escapeHtml(event.message || 'Sahifani yangilang')}</div>`;
+      }
+    });
+
     window.addEventListener('DOMContentLoaded', () => {
-      applyTheme();
-      initPwa();
-      renderAll();
+      try {
+        applyTheme();
+        initPwa();
+        renderAll();
+      } catch (err) {
+        const container = document.getElementById('main-content');
+        if (container) {
+          container.innerHTML = `<div class="card-surface p-4 text-xs text-rose-700 font-bold">Ishga tushirishda xatolik: ${escapeHtml(err.message || err)}</div>`;
+        }
+      }
     });
   </script>
 </body>
